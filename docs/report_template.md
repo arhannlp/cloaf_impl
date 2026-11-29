@@ -38,10 +38,20 @@ Our time does not grow with S because we compute the Jacobian with central finit
 - The SMPL template already self-intersects in the rest pose at 41 vertices (33 inner thigh / crotch, 8 feet; winding number ≈ 1.45, so not a numerical artefact). This matches the paper's remark that the crotch is prone to natural self-intersections. These vertices are ignored when counting collisions.
 - Fully bent elbows: 228 colliding vertices, so real collisions are detected.
 
-### Simple target field without training (Sec. 4.4, Fig. 3)
+### Simple target fields without training (Sec. 4.4, Fig. 3/4, Supp. C)
 
-Hand-to-target distance shrinks from 0.474 m to 0.225 m (T = 400; longer T would reach the target), so the ODE + Jacobian + J^† chain works.
-Colliding vertices grow from 0 to 7 while the arm is raised. Only the hand region has a non-zero velocity; the rest of the arm follows through the least-squares projection J^†, and the armpit (excluded from sampling) has no points to constrain it. This is a concrete case where the non-intersection guarantee holds only approximately after the projection onto SMPL.
+`scripts/fig_target_field.py`: the Supp. C field (F = 1e-3, r_in = 10 mm, r_out = 30 mm) pulls the left hand towards a target 45 cm above and 15 cm in front of it, starting from the rest pose (T = 1000, RK4 with 200 steps, S = 1000).
+
+![Fig. 3/4](figures/fig34_target_field.png)
+
+| | hand-target distance (start → end) | max colliding vertices |
+|---|---|---|
+| no obstacle | 47.4 → 8.1 cm | 0 |
+| box obstacle (field = 0 inside the box) | 47.4 → 28.9 cm | 0 |
+
+- Without an obstacle the hand reaches the target (the distance is measured to the centre of the wrist+hand region, so it does not go to 0). The rest of the arm and the torso follow only through the least-squares projection J^†; the torso leans slightly towards the target.
+- With the box the hand stops at the box: points cannot enter the region where the field is zero.
+- No self-intersection in either run.
 
 ## 3. Collision detection on clean motion
 
@@ -58,6 +68,21 @@ The paper does not say how self-intersections are counted. On 200 random clean A
 - The remaining hits on clean mocap are mostly hands (r_hand 2054, l_hand 1519 vertices over 200 frames): hands resting on the body. AMASS finger poses are dropped when converting SMPL+H to SMPL, so the hands are flat and sink slightly into the surface they touch.
 - Col@0 is therefore very sensitive to light contact: 30 % on clean mocap, the same order as the paper's 39.2 % for HMR2.0 on 3DPW. Deep penetrations (Col@100) are rare on clean mocap (4.5 %).
 - For sequence correction we treat a frame as colliding only with more than 50 colliding vertices (`collision_min`): this flags 7.5 % of clean frames instead of 30 %, while the injected collisions reach 500+ vertices.
+
+## 3b. HMR2.0 on 3DPW-test (Table 1 / Table 2, HMR2.0 row)
+
+HMR2.0 (official checkpoint) on every person and every valid frame of 3DPW-test (35,515 frames, 37 tracks); boxes from the 3DPW 2D keypoints; ground truth in the camera frame; 14 LSP joints (4D-Humans regressor).
+
+|  | MPJPE | P-MPJPE | Accel | Col@0 | Col@100 |
+|---|---|---|---|---|---|
+| ours | 80.9 | 53.9 | 16.8 | 48.1 % | 23.2 % |
+| paper | 82.0 | 52.7 | 16.1 | 39.2 % | 21.6 % |
+
+![Col.Rate@C](figures/col_curve_hmr2_3dpw.png)
+
+- Accuracy and smoothness match within ~1 mm; small differences are expected from the crops (HMR2.0's own evaluation uses preprocessed crops).
+- Our collision test agrees with the paper for larger intersections (Col@100). At C = 0 it is more sensitive because it also counts very shallow contacts of a few vertices; ignoring contacts below 8 vertices gives 39.0 %, the paper's value.
+- Typical case (downtown_arguing_00): the hand hanging at the side sinks into the thigh/hip (`l_hand in l_thigh`, ~70 vertices per frame).
 
 ## 4. Training
 
