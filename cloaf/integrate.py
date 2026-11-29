@@ -334,3 +334,82 @@ def find_initial_pose(body, theta, betas=None, global_orient=None, strategy="jit
         if it % 5 == 4:
             sigma *= 1.5
     raise RuntimeError("Jitter could not find a collision-free pose")
+
+
+# ====================================================================== #
+#        Per-frame start strategies: Jitter and Keyposes (Table 4)         #
+# ====================================================================== #
+def pose_joints(body, theta):
+    """24 SMPL joints of body poses (B,69) with mean shape and no global rotation, (B,24,3)."""
+    B = theta.shape[0]
+    z = lambda n: torch.zeros(B, n, device=body.device, dtype=body.dtype)
+    return body.smpl(body_pose=theta.to(body.dtype), betas=z(10), global_orient=z(3)).joints[:, :24]
+
+
+@torch.no_grad()
+def correct_per_frame(body, field, poses, betas=None, global_orient=None, start="jitter",
+                      keyposes=None, S=1000, progress=False, n_candidates=8, **solve_kw):
+    """Table 4: every frame is corrected on its own, without the previous frame.
+    start="jitter" : Θ0 = the estimate itself if it is collision-free (then the flow leaves it
+                     unchanged), otherwise the estimate with noise on the joints that drive the
+                     colliding vertices, the noise growing until no vertex collides (Sec. 4.5).
+    start="keypose": Θ0 = the nearest collision-free key pose (K-means of AMASS, K = 128;
+                     scripts/make_keyposes.py), nearest by 3D joint distance; every frame flows
+                     from its key pose to the estimate.
+    Fallback for both: the rest pose. Returns (N,69) corrected poses, (N,) counts before."""
+    N = poses.shape[0]
+    sel = lambda x, i: None if x is None else x[i:i + 1]
+    counts = body.count_collisions(body.vertices(poses, betas, global_orient))
+    out = poses.clone().to(body.dtype)
+    stats = {"estimate (free)": 0, "jitter": 0, "keypose": 0, "rest pose": 0, "skipped": 0, "failed": 0}
+    rest = torch.zeros(1, poses.shape[1], device=out.device, dtype=body.dtype)
+    if start == "keypose":
+        kp = torch.as_tensor(keyposes, device=body.device, dtype=body.dtype)
+        kj = pose_joints(body, kp).flatten(1)                                    # (K,72)
+        pj = pose_joints(body, poses).flatten(1)                                 # (N,72)
+
+    def collides(theta, k):
+        return body.count_collisions(body.vertices(theta, sel(betas, k), sel(global_orient, k)))[0] > 0
+
+    import time
+    t0 = time.time()
+    for k in range(N):
+        if progress and k % 50 == 0:
+            print(f"  frame {k}/{N} ({time.time() - t0:.0f} s)", flush=True)
+        theta_0 = None
+        if start == "jitter":
+            if counts[k] == 0:
+                stats["estimate (free)"] += 1
+                continue                                  # Θ0 = Θ1: the flow does not move it
+            try:
+                theta_0 = find_initial_pose(body, poses[k:k + 1], sel(betas, k), sel(global_orient, k),
+                                            strategy="jitter", max_iter=60)
+                stats["jitter"] += 1
+            except RuntimeError:
+                pass
+        elif start == "keypose":
+            for i in (kj - pj[k]).norm(dim=-1).argsort()[:n_candidates].tolist():
+                if not collides(kp[i:i + 1], k):          # free with this frame's shape
+                    theta_0 = kp[i:i + 1]
+                    stats["keypose"] += 1
+                    break
+        else:
+            raise ValueError(start)
+        if theta_0 is None:
+            if collides(rest, k):
+                stats["skipped"] += 1
+                continue
+            theta_0 = rest
+            stats["rest pose"] += 1
+        try:
+            traj, _ = cloaf_solve(body, field, theta_0, poses[k:k + 1], S, sel(betas, k),
+                                  sel(global_orient, k), **solve_kw)
+            if torch.isfinite(traj[-1]).all():
+                out[k] = traj[-1, 0]
+            else:
+                stats["failed"] += 1
+        except (RuntimeError, torch.linalg.LinAlgError):
+            stats["failed"] += 1
+    if progress:
+        print(f"  start pose used: {stats}", flush=True)
+    return out, counts

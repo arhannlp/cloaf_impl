@@ -43,7 +43,8 @@ from cloaf.metrics import procrustes  # noqa: E402
 from cloaf.rotations import aa_to_rotmat, rotmat_to_aa  # noqa: E402
 
 H36M_TO_J14 = [3, 2, 1, 4, 5, 6, 16, 15, 14, 11, 12, 13, 8, 10]
-PAPER = {"HMR2.0": (82.0, 52.7, 16.1, 39.2, 21.6), "CLOAF": (82.3, 53.2, 9.4, 0.0, None)}
+PAPER = {"HMR2.0": (82.0, 52.7, 16.1, 39.2, 21.6), "CLOAF": (82.3, 53.2, 9.4, 0.0, None),
+         "CLOAF jitter": (81.6, 52.6, 15.9, None, None), "CLOAF keypose": (82.9, 53.6, 16.4, None, None)}
 
 
 def make_joints(a, device):
@@ -96,6 +97,9 @@ def main():
                          "ours: the settings of cloaf/pipeline.py")
     ap.add_argument("--field", default=None, help="trained checkpoint (paper) or smooth_target")
     ap.add_argument("--steps", type=int, default=10, help="RK4 steps per frame")
+    ap.add_argument("--start", default="successive", choices=["successive", "jitter", "keypose"],
+                    help="start pose strategy (Table 4); jitter/keypose correct every frame on its own")
+    ap.add_argument("--keyposes", default="data/keyposes_128.npz", help="scripts/make_keyposes.py output")
     ap.add_argument("--seqs", nargs="*", default=None)
     ap.add_argument("--max_frames", type=int, default=None, help="per track, for quick tests")
     ap.add_argument("--out", default=None, help="save corrected poses and per-frame metrics (.npz)")
@@ -115,7 +119,7 @@ def main():
         from cloaf.pipeline import correct
         if a.cloaf == "paper":
             opts = dict(field=a.field or "smooth_target", mode="all", contact_dist=0.0, return_eps=0,
-                        smooth_sigma=0, steps=a.steps)
+                        smooth_sigma=0, steps=a.steps, start=a.start, keyposes=a.keyposes)
         else:
             opts = dict(field=a.field or "smooth_target", steps=a.steps)
 
@@ -187,13 +191,14 @@ def main():
     cat = {k: torch.cat(v) for k, v in M.items()}
     res = dict(frames=len(cat["mpjpe"]), MPJPE=cat["mpjpe"].mean().item(), P_MPJPE=cat["pa"].mean().item(),
                Accel=cat["accel"].mean().item(), Col0=collision_rate(cat["counts"], 0),
-               Col100=collision_rate(cat["counts"], 100), joints=jname, cloaf=a.cloaf)
-    name = "HMR2.0" if a.cloaf == "none" else f"CLOAF ({a.cloaf})"
-    ref = PAPER["HMR2.0" if a.cloaf == "none" else "CLOAF"]
+               Col100=collision_rate(cat["counts"], 100), joints=jname, cloaf=a.cloaf, start=a.start)
+    name = "HMR2.0" if a.cloaf == "none" else f"CLOAF ({a.cloaf}, {a.start})"
+    ref = PAPER["HMR2.0" if a.cloaf == "none" else
+                "CLOAF" if a.start == "successive" else f"CLOAF {a.start}"]
     print(f"\n{'':20s} {'MPJPE':>7s} {'P-MPJPE':>8s} {'Accel':>6s} {'Col@0':>7s} {'Col@100':>8s}  frames")
     print(f"{name:20s} {res['MPJPE']:7.1f} {res['P_MPJPE']:8.1f} {res['Accel']:6.1f} "
           f"{res['Col0']:6.1f}% {res['Col100']:7.1f}%  {res['frames']}")
-    print(f"{'paper':20s} {ref[0]:7.1f} {ref[1]:8.1f} {ref[2]:6.1f} {ref[3]:6.1f}% "
+    print(f"{'paper':20s} {ref[0]:7.1f} {ref[1]:8.1f} {ref[2]:6.1f} {'' if ref[3] is None else f'{ref[3]:6.1f}%':>7s} "
           f"{'' if ref[4] is None else f'{ref[4]:7.1f}%':>8s}")
     print(json.dumps(res))
     if a.out:

@@ -23,7 +23,7 @@ import time
 
 import torch
 
-from .integrate import PointTargetField, SmoothTargetField, correct_sequence
+from .integrate import PointTargetField, SmoothTargetField, correct_per_frame, correct_sequence
 from .model import MotionField
 
 DEFAULTS = dict(
@@ -36,6 +36,9 @@ DEFAULTS = dict(
     smooth_sigma=1.5,        # temporal smoothing of the corrected frames (frames)
     S=1000,                  # surface points
     steps=10,                # RK4 steps per frame
+    start="successive",      # Table 4: "successive" (Θ0 = previous output), "jitter" or "keypose"
+                             # (every frame on its own; these use mode "all" and the plain J^+)
+    keyposes=None,           # (K,69) key poses or a .npz from scripts/make_keyposes.py
 )
 
 
@@ -72,11 +75,20 @@ def correct(body, body_pose, global_orient=None, betas=None, progress=True, **op
     field = make_field(o["field"], o["sigma"], dev)
 
     t = time.time()
-    out, before = correct_sequence(
-        body, field, poses, be, go, mode=o["mode"], S=o["S"], progress=progress,
-        return_eps=o["return_eps"] or None, return_decay=o["return_decay"],
-        smooth_sigma=o["smooth_sigma"] or None,
-        method="rk4", options=dict(step_size=1.0 / o["steps"]), contact_dist=o["contact_dist"])
+    if o["start"] != "successive":
+        kp = o["keyposes"]
+        if isinstance(kp, str):
+            import numpy as np
+            kp = np.load(kp)["keyposes"]
+        out, before = correct_per_frame(
+            body, field, poses, be, go, start=o["start"], keyposes=kp, S=o["S"], progress=progress,
+            method="rk4", options=dict(step_size=1.0 / o["steps"]))
+    else:
+        out, before = correct_sequence(
+            body, field, poses, be, go, mode=o["mode"], S=o["S"], progress=progress,
+            return_eps=o["return_eps"] or None, return_decay=o["return_decay"],
+            smooth_sigma=o["smooth_sigma"] or None,
+            method="rk4", options=dict(step_size=1.0 / o["steps"]), contact_dist=o["contact_dist"])
     seconds = time.time() - t
     after = body.count_collisions(body.vertices(out, be, go))
     shift = 1000 * (body.vertices(out, be, go) - body.vertices(poses, be, go)).norm(dim=-1).mean(-1)
