@@ -74,6 +74,10 @@ def correct(body, body_pose, global_orient=None, betas=None, progress=True, **op
     poses, go, be = as_t(body_pose), as_t(global_orient), as_t(betas)
     field = make_field(o["field"], o["sigma"], dev)
 
+    # The flow is computed in the body frame (global_orient = 0), as in training: the network
+    # takes absolute point positions and was trained on AMASS poses without global rotation.
+    # A rigid rotation changes neither the self-intersections nor the body pose, so the
+    # corrected body_pose is used with the original global_orient afterwards.
     t = time.time()
     if o["start"] != "successive":
         kp = o["keyposes"]
@@ -81,11 +85,11 @@ def correct(body, body_pose, global_orient=None, betas=None, progress=True, **op
             import numpy as np
             kp = np.load(kp)["keyposes"]
         out, before = correct_per_frame(
-            body, field, poses, be, go, start=o["start"], keyposes=kp, S=o["S"], progress=progress,
+            body, field, poses, be, None, start=o["start"], keyposes=kp, S=o["S"], progress=progress,
             method="rk4", options=dict(step_size=1.0 / o["steps"]))
     else:
         out, before = correct_sequence(
-            body, field, poses, be, go, mode=o["mode"], S=o["S"], progress=progress,
+            body, field, poses, be, None, mode=o["mode"], S=o["S"], progress=progress,
             return_eps=o["return_eps"] or None, return_decay=o["return_decay"],
             smooth_sigma=o["smooth_sigma"] or None,
             method="rk4", options=dict(step_size=1.0 / o["steps"]), contact_dist=o["contact_dist"])
