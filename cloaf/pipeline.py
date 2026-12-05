@@ -39,6 +39,7 @@ DEFAULTS = dict(
     start="successive",      # Table 4: "successive" (Θ0 = previous output), "jitter" or "keypose"
                              # (every frame on its own; these use mode "all" and the plain J^+)
     keyposes=None,           # (K,69) key poses or a .npz from scripts/make_keyposes.py
+    report_stats=False,      # print which start poses were used and how many frames failed
 )
 
 
@@ -86,10 +87,12 @@ def correct(body, body_pose, global_orient=None, betas=None, progress=True, **op
             kp = np.load(kp)["keyposes"]
         out, before = correct_per_frame(
             body, field, poses, be, None, start=o["start"], keyposes=kp, S=o["S"], progress=progress,
+            report_stats=o["report_stats"],
             method="rk4", options=dict(step_size=1.0 / o["steps"]))
     else:
         out, before = correct_sequence(
             body, field, poses, be, None, mode=o["mode"], S=o["S"], progress=progress,
+            report_stats=o["report_stats"],
             return_eps=o["return_eps"] or None, return_decay=o["return_decay"],
             smooth_sigma=o["smooth_sigma"] or None,
             method="rk4", options=dict(step_size=1.0 / o["steps"]), contact_dist=o["contact_dist"])

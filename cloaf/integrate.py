@@ -176,7 +176,7 @@ class TargetField(torch.nn.Module):
 # ====================================================================== #
 @torch.no_grad()
 def correct_sequence(body, field, poses, betas=None, global_orient=None,
-                     mode="all", init_strategy="jitter", S=1000, progress=False,
+                     mode="all", init_strategy="jitter", S=1000, progress=False, report_stats=False,
                      return_eps=None, return_decay=0.7, smooth_sigma=None, **solve_kw):
     """
     poses : (N,69) estimated poses (may contain collisions)
@@ -295,7 +295,7 @@ def correct_sequence(body, field, poses, betas=None, global_orient=None,
                 if not collides(smoothed[k:k + 1], k):
                     out[k] = smoothed[k]
                     stats["smoothed"] += 1
-    if progress:
+    if progress or report_stats:
         print(f"  start pose used: {stats}", flush=True)
     if skipped:
         print(f"warning: no collision-free start pose for {len(skipped)} frame(s), "
@@ -348,7 +348,8 @@ def pose_joints(body, theta):
 
 @torch.no_grad()
 def correct_per_frame(body, field, poses, betas=None, global_orient=None, start="jitter",
-                      keyposes=None, S=1000, progress=False, n_candidates=8, **solve_kw):
+                      keyposes=None, S=1000, progress=False, n_candidates=8, report_stats=False,
+                      **solve_kw):
     """Table 4: every frame is corrected on its own, without the previous frame.
     start="jitter" : Θ0 = the estimate itself if it is collision-free (then the flow leaves it
                      unchanged), otherwise the estimate with noise on the joints that drive the
@@ -410,6 +411,6 @@ def correct_per_frame(body, field, poses, betas=None, global_orient=None, start=
                 stats["failed"] += 1
         except (RuntimeError, torch.linalg.LinAlgError):
             stats["failed"] += 1
-    if progress:
+    if progress or report_stats:
         print(f"  start pose used: {stats}", flush=True)
     return out, counts

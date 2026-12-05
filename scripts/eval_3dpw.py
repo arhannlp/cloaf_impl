@@ -119,7 +119,8 @@ def main():
         from cloaf.pipeline import correct
         if a.cloaf == "paper":
             opts = dict(field=a.field or "smooth_target", mode="all", contact_dist=0.0, return_eps=0,
-                        smooth_sigma=0, steps=a.steps, start=a.start, keyposes=a.keyposes)
+                        smooth_sigma=0, steps=a.steps, start=a.start, keyposes=a.keyposes,
+                        report_stats=True)
         else:
             opts = dict(field=a.field or "smooth_target", steps=a.steps)
 
