@@ -178,7 +178,7 @@ def main():
             print(f"it {it:6d}  loss(avg100) {avg:.3e}  ({time.time() - t0:.0f}s)", flush=True)
             with open(log_path, "a") as fh:
                 fh.write(f"{it},{avg:.6e},{time.time() - t0:.0f}\n")
-        if it % 1000 == 0:
+        if it % 200 == 0:                    # Colab can disconnect at any time
             save(it)
         if a.minutes is not None and time.time() - t0 > 60 * a.minutes:
             print(f"time budget reached after {it + 1 - start} iterations")
