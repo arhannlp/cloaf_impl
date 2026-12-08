@@ -84,6 +84,60 @@ HMR2.0 (official checkpoint) on every person and every valid frame of 3DPW-test 
 - Our collision test agrees with the paper for larger intersections (Col@100). At C = 0 it is more sensitive because it also counts very shallow contacts of a few vertices; ignoring contacts below 8 vertices gives 39.0 %, the paper's value.
 - Typical case (downtown_arguing_00): the hand hanging at the side sinks into the thigh/hip (`l_hand in l_thigh`, ~70 vertices per frame).
 
+## 3c. CLOAF on 3DPW (Table 2): trained network vs training-free field
+
+### Quick check: one sequence (downtown_arguing_00, 2 people, first 100 frames each = 200 frames)
+
+`paper`: Θ0 = previous output, every frame corrected, plain J^† projection. `ours`: our pipeline (contact-constrained projection, only frames with more than 50 colliding vertices are corrected, return phase, temporal smoothing). Network: checkpoint after 25.5k iterations (Sec. 4). The sequence is hard: HMR2.0 collides in 81 % of its frames (39 % on the whole test set at C = 8).
+
+| Field | Mode | MPJPE | P-MPJPE | Accel | Col@0 | Col@8 | Col@100 |
+|---|---|---|---|---|---|---|---|
+| HMR2.0 (input) | – | 70.2 | 40.7 | 7.3 | 81.0 % | 78.0 % | 57.5 % |
+| smooth_target | paper | 70.5 | 40.6 | 11.3 | 80.0 % | | 23.5 % |
+| **smooth_target** | **ours** | **70.8** | **42.3** | **6.4** | **48.0 %** | | **0.0 %** |
+| network, 19.5k it. (gaps ≤ 4) | paper | 345.4 | | | | | |
+| network, 25.5k it. (gaps ≤ 30) | paper | 165.5 | 130.4 | 116.7 | 95.5 % | | 6.5 % |
+| network, 25.5k it., start check at C = 8 | paper | 160.4 | 119.9 | 78.3 | 99.0 % | 92.5 % | 8.5 % |
+| network, 25.5k it. | ours | 333.9 | 260.4 | 105.2 | 30.5 % | 22.0 % | 6.5 % |
+| paper, CLOAF (whole test set) | | 82.3 | 53.2 | 9.4 | 0.0 % | | |
+
+- **Training-free field, our pipeline:** large intersections disappear (Col@100 57.5 → 0 %), accuracy is unchanged (+0.6 mm MPJPE) and the motion is smoother than the input (Accel 7.3 → 6.4).
+- **Training-free field, paper protocol:** large intersections drop (57.5 → 23.5 %) but do not vanish, and the motion gets jerkier (Accel 11.3): the J^† projection loses the non-intersection guarantee (Sec. 5b), so outputs keep colliding and later frames cannot start from them.
+- **Trained network:** the poses are far from the targets in every setting (MPJPE 160–334 mm).
+- In the paper protocol only 2–12 of 100 frames could start from the previous output: almost every output collides (92.5 % even at C = 8, i.e. not shallow contacts), so the start falls back to an older collision-free output, a jittered pose or the rest pose. Raising the threshold of this check from 0 to 8 vertices changed little.
+
+### Why the network fails: free integration on AMASS (`scripts/rollout_test.py`)
+
+The training loss evaluates the network on the straight path between Θ0 and Θ1 (Eq. 9); on 3DPW it is integrated freely. Here the network is integrated as on 3DPW (RK4, 10 steps) on 8 AMASS training pairs; mean vertex distance to the target pose after the integration (mm):
+
+| Start Θ0 | Shape | Before | Network | smooth_target | point_target |
+|---|---|---|---|---|---|
+| 4 frames before Θ1 | mean | 35.2 | 27.6 | 1.5 | 1.3 |
+| 30 frames before Θ1 | mean | 111.6 | 72.1 | 5.2 | 4.3 |
+| rest pose | mean | 300.1 | 178.1 | 14.7 | 12.1 |
+| 4 frames before Θ1 | random (σ = 1) | 36.1 | 32.8 | 1.6 | 1.4 |
+| 30 frames before Θ1 | random (σ = 1) | 114.4 | 74.4 | 5.4 | 4.4 |
+| rest pose | random (σ = 1) | 306.2 | 186.4 | 14.9 | 12.4 |
+
+- The network covers only ~20 % (4 frames) to ~40 % (30 frames, rest pose) of the way, on its own training data; the training-free fields reach the target within a few mm.
+- Body shape is not the cause (similar with mean and random shapes), and neither is only the far start (it fails at 4 frames too).
+- This agrees with the training loss: 0.23x of a zero field at 25.5k iterations, against 0.06x for the point target (Sec. 4). The network is under-trained; the loss values alone made this look less severe than it is.
+
+**Decision:** Table 2 and 4 are reported with the training-free field `smooth_target`, which depends on position only (the condition of the non-intersection argument) and needs no training. The network results above are reported as the outcome of the training attempt.
+
+### Table 2 / Table 4 with `smooth_target` (first 150 frames of every track, ~5,500 frames)
+
+A run over all 35,515 frames would take 20–30 h on a T4, so every track is cut to its first 150 frames; HMR2.0 is evaluated on the same frames.
+
+| Method | MPJPE | P-MPJPE | Accel | Col@0 | Col@8 | Col@100 |
+|---|---|---|---|---|---|---|
+| HMR2.0 (same frames) | | | | | | |
+| CLOAF smooth_target, ours | | | | | | |
+| CLOAF smooth_target, paper (successive) | | | | | | |
+| CLOAF smooth_target, paper (jitter) | | | | | | |
+| CLOAF smooth_target, paper (keyposes) | | | | | | |
+| paper: HMR2.0 / CLOAF successive / jitter / keyposes | 82.0 / 82.3 / 81.6 / 82.9 | 52.7 / 53.2 / 52.6 / 53.6 | 16.1 / 9.4 / 15.9 / 16.4 | 39.2 % / 0 % | | 21.6 % / – |
+
 ## 4. Training
 
 - Data: AMASS ACCAD, ~48k frames at 30 fps; test sequences from SFU (not used for training)
@@ -100,7 +154,11 @@ Loss compared with two reference fields on the same pose pairs (`scripts/loss_re
 | Network, 2000 iterations | 5.5e-4 | 0.56x |
 | **Network, 4000 iterations** | **4.9e-4** | **0.50x** |
 | Point target (each point straight to its target) | 5.9e-5 | 0.06x |
-| Network, end of training | | |
+| Network, 14k iterations | | 0.26x |
+| Network, 19.5k iterations | | 0.20x |
+| Network, 25.5k iterations | 2.26e-4 | 0.23x |
+
+Continued training: 25.5k iterations in total, learning rate later lowered to 3e-5 (the loss fluctuated at 1e-4); from 19.5k iterations, pose pairs up to 30 frames apart (on 3DPW the flow often starts far from the target). On pairs up to 30 frames apart, the network reaches 0.15x of a zero field (8.0e-3) and is better than the point target there (0.25x), but integrated freely it still does not reach its targets (Sec. 3c).
 
 ## 5. Results on motion sequences with injected self-intersections
 
@@ -266,7 +324,9 @@ What the per-frame view shows:
 
 ## 7. Limitations and open questions
 
-- Training: about 1.5 h on a Colab T4 (4000 iterations, ACCAD only) in float32. The paper trained on all of AMASS on an A100 in float64; training length is not reported.
+- The trained network does not reach its targets when integrated freely (Sec. 3c); Table 2/4 use the training-free field instead. Whether longer training on all of AMASS closes the gap is open.
+- The 3DPW tables use the first 150 frames of every track (compute time), not all 35,515 frames.
+- Training: about 9 h on a Colab T4 in total (25.5k iterations, ACCAD only) in float32. The paper trained on all of AMASS on an A100 in float64; training length is not reported.
 - Training distribution: pose pairs 1–4 frames apart from clean mocap. Correction needs larger gaps and colliding targets; the paper does not say whether it trains on such pairs.
 - The non-intersection guarantee is only approximate after projecting the velocities onto SMPL with J^† (least squares); in our tests this is enough to leave the collisions in place.
 - The contact constraint stops any further approach of point pairs on non-adjacent parts once they are closer than 5 cm. Existing contacts can stay, slide or separate, but in corrected frames a new contact (e.g. a hand moving onto a knee) stops about 5 cm short. Possible refinement: allow approach in proportion to the remaining gap, approach rate ≤ κ (d − d_min) with d_min ≈ 5 mm, and sample more densely near contacts (1000 samples are ~4 cm apart on the body surface).

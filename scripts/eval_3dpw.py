@@ -136,7 +136,9 @@ def main():
     cache = {}
     if a.out and os.path.exists(cache_path):
         cache = {k: v.item() for k, v in np.load(cache_path, allow_pickle=True).items()}
-        cache = {k: v for k, v in cache.items() if v.get("joints") == jname}   # same joints only
+        # same joints and the same number of frames per track only
+        cache = {k: v for k, v in cache.items()
+                 if v.get("joints") == jname and v.get("max_frames") == a.max_frames}
         print(f"resuming: {len(cache)} tracks already evaluated in {cache_path}")
     t0 = time.time()
     for f in sorted(glob.glob(os.path.join(a.pw3d, "sequenceFiles", "test", "*.pkl"))):
@@ -188,7 +190,8 @@ def main():
                                   betas=be.cpu().numpy(), mpjpe=mp.cpu().numpy(), counts=counts.cpu().numpy())
             if a.out:
                 cache[key] = dict(mpjpe=mp.cpu().numpy(), pa=pa.cpu().numpy(), accel=acc.cpu().numpy(),
-                                  counts=counts.cpu().numpy(), saved=saved[key], joints=jname)
+                                  counts=counts.cpu().numpy(), saved=saved[key], joints=jname,
+                                  max_frames=a.max_frames)
                 Path(cache_path).parent.mkdir(parents=True, exist_ok=True)
                 np.savez(cache_path, **{k: np.array(v, dtype=object) for k, v in cache.items()})
             print(f"{key}: {n} frames, MPJPE {mp.mean():.1f}, P-MPJPE {pa.mean():.1f}, "
@@ -198,7 +201,7 @@ def main():
     res = dict(frames=len(cat["mpjpe"]), MPJPE=cat["mpjpe"].mean().item(), P_MPJPE=cat["pa"].mean().item(),
                Accel=cat["accel"].mean().item(), Col0=collision_rate(cat["counts"], 0),
                Col8=collision_rate(cat["counts"], 8),
-               Col100=collision_rate(cat["counts"], 100), collision_min=cmin, joints=jname, cloaf=a.cloaf, start=a.start)
+               Col100=collision_rate(cat["counts"], 100), collision_min=cmin, max_frames=a.max_frames, field=a.field, joints=jname, cloaf=a.cloaf, start=a.start)
     name = "HMR2.0" if a.cloaf == "none" else f"CLOAF ({a.cloaf}, {a.start})"
     ref = PAPER["HMR2.0" if a.cloaf == "none" else
                 "CLOAF" if a.start == "successive" else f"CLOAF {a.start}"]
