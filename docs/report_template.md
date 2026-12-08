@@ -129,10 +129,15 @@ The training loss evaluates the network on the straight path between Θ0 and Θ1
 
 A run over all 35,515 frames would take 20–30 h on a T4, so every track is cut to its first 150 frames; HMR2.0 is evaluated on the same frames.
 
+These frames are somewhat easier and collide more often than the whole test set (HMR2.0: 72.6 vs 80.9 mm MPJPE, Col@8 48.0 vs ~39 %), so the CLOAF rows are compared with the HMR2.0 row on the same frames. Runtime of `ours` on a T4: 2.2 h (1.4 s per frame).
+
+- **ours:** large intersections are removed almost completely (Col@100 29.6 → 0.2 %, 10 of 5,550 frames), Col@8 is halved (48.0 → 23.8 %), accuracy is unchanged (MPJPE +0.3 mm, P-MPJPE +0.5 mm) and the motion is slightly smoother (Accel 13.6 → 12.4). The paper reports +0.3 mm MPJPE for CLOAF as well.
+- The remaining Col@0/Col@8 frames are mostly shallow contacts: frames with at most 50 colliding vertices are left unchanged by design (`colliding_only`), since correcting them changed the poses and made the motion jerkier.
+
 | Method | MPJPE | P-MPJPE | Accel | Col@0 | Col@8 | Col@100 |
 |---|---|---|---|---|---|---|
-| HMR2.0 (same frames) | | | | | | |
-| CLOAF smooth_target, ours | | | | | | |
+| HMR2.0 (same frames) | 72.6 | 47.2 | 13.6 | 56.1 % | 48.0 % | 29.6 % |
+| **CLOAF smooth_target, ours** | **72.9** | **47.7** | **12.4** | **35.2 %** | **23.8 %** | **0.2 %** |
 | CLOAF smooth_target, paper (successive) | | | | | | |
 | CLOAF smooth_target, paper (jitter) | | | | | | |
 | CLOAF smooth_target, paper (keyposes) | | | | | | |
