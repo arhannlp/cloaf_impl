@@ -103,11 +103,16 @@ def main():
     ap.add_argument("--seqs", nargs="*", default=None)
     ap.add_argument("--max_frames", type=int, default=None, help="per track, for quick tests")
     ap.add_argument("--out", default=None, help="save corrected poses and per-frame metrics (.npz)")
+    ap.add_argument("--collision_min", type=int, default=None,
+                    help="a pose counts as colliding with MORE than this many vertices (start-pose check "
+                         "of CLOAF). Default: 8 for paper (our test gives the paper's HMR2.0 Col@0 at "
+                         "C = 8, scripts/col_curve.py), 50 for ours")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = ap.parse_args()
 
     dev, f64 = a.device, torch.float64
-    body = SMPLBody(a.smpl, device=dev, collision_min=0 if a.cloaf == "paper" else 50)
+    cmin = a.collision_min if a.collision_min is not None else (8 if a.cloaf == "paper" else 50)
+    body = SMPLBody(a.smpl, device=dev, collision_min=cmin)
     gt_models = {g: SMPLBody(a.smpl, gender=n, device=dev) for g, n in (("m", "male"), ("f", "female"))}
     joints_fn, hips, jname = make_joints(a, dev)
     if joints_fn is None:
@@ -192,14 +197,15 @@ def main():
     cat = {k: torch.cat(v) for k, v in M.items()}
     res = dict(frames=len(cat["mpjpe"]), MPJPE=cat["mpjpe"].mean().item(), P_MPJPE=cat["pa"].mean().item(),
                Accel=cat["accel"].mean().item(), Col0=collision_rate(cat["counts"], 0),
-               Col100=collision_rate(cat["counts"], 100), joints=jname, cloaf=a.cloaf, start=a.start)
+               Col8=collision_rate(cat["counts"], 8),
+               Col100=collision_rate(cat["counts"], 100), collision_min=cmin, joints=jname, cloaf=a.cloaf, start=a.start)
     name = "HMR2.0" if a.cloaf == "none" else f"CLOAF ({a.cloaf}, {a.start})"
     ref = PAPER["HMR2.0" if a.cloaf == "none" else
                 "CLOAF" if a.start == "successive" else f"CLOAF {a.start}"]
-    print(f"\n{'':20s} {'MPJPE':>7s} {'P-MPJPE':>8s} {'Accel':>6s} {'Col@0':>7s} {'Col@100':>8s}  frames")
+    print(f"\n{'':20s} {'MPJPE':>7s} {'P-MPJPE':>8s} {'Accel':>6s} {'Col@0':>7s} {'Col@8':>7s} {'Col@100':>8s}  frames")
     print(f"{name:20s} {res['MPJPE']:7.1f} {res['P_MPJPE']:8.1f} {res['Accel']:6.1f} "
-          f"{res['Col0']:6.1f}% {res['Col100']:7.1f}%  {res['frames']}")
-    print(f"{'paper':20s} {ref[0]:7.1f} {ref[1]:8.1f} {ref[2]:6.1f} {'' if ref[3] is None else f'{ref[3]:6.1f}%':>7s} "
+          f"{res['Col0']:6.1f}% {res['Col8']:6.1f}% {res['Col100']:7.1f}%  {res['frames']}")
+    print(f"{'paper':20s} {ref[0]:7.1f} {ref[1]:8.1f} {ref[2]:6.1f} {'' if ref[3] is None else f'{ref[3]:6.1f}%':>7s} {'':>7s} "
           f"{'' if ref[4] is None else f'{ref[4]:7.1f}%':>8s}")
     print(json.dumps(res))
     if a.out:
