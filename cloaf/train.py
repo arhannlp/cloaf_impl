@@ -126,6 +126,10 @@ def main():
                          "T4 float64 is ~30x slower; float32 + forward-mode AD is accurate enough here")
     ap.add_argument("--jac", default=None, choices=["fd", "jacfwd"],
                     help="Jacobian method (default: jacfwd for float32, fd for float64)")
+    ap.add_argument("--fixed_pairs", type=int, default=0,
+                    help="overfit test: train on this many fixed pose pairs only (0 = all data). If the "
+                         "loss does not get far below the zero-field loss printed at the start, the "
+                         "network cannot fit even a few pairs (a model or code problem, not too little training)")
     ap.add_argument("--resume", action="store_true",
                     help="continue from <out>.state (network, optimizer, iteration)")
     a = ap.parse_args()
@@ -141,6 +145,21 @@ def main():
     net = MotionField().to(a.device)
     opt = torch.optim.Adam(net.parameters(), lr=a.lr)
     sampler = PairSampler(a.amass, max_gap=a.max_gap, device=a.device)
+    if a.fixed_pairs:
+        th0s, th1s = [], []
+        while sum(len(x) for x in th0s) < a.fixed_pairs:
+            x0, x1 = sampler(a.batch)
+            th0s.append(x0); th1s.append(x1)
+        F0, F1 = torch.cat(th0s)[:a.fixed_pairs], torch.cat(th1s)[:a.fixed_pairs]
+
+        def sampler(B):                     # noqa: F811  random batch from the fixed pairs
+            i = torch.randint(0, len(F0), (B,), device=F0.device)
+            return F0[i], F1[i]
+        zero = lambda x, *args, **kw: torch.zeros_like(x)
+        with torch.no_grad():
+            z = trajectory_loss(body, zero, F0[:32], F1[:32], a.S, a.M, jac_method=jac).item()
+        print(f"overfit test on {a.fixed_pairs} fixed pairs; zero-field loss on them {z:.3e} "
+              f"(point target is ~0.06x of this)", flush=True)
 
     start = 0
     if a.resume and Path(state_path).exists():
