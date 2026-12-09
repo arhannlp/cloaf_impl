@@ -83,8 +83,9 @@ class PairSampler:
 def trajectory_loss(body, net, th0, th1, S=1000, M=10, jac_method="fd", own_state=False):
     """Eq. 9. own_state=False: the field is evaluated on the straight path Θ~(t_m) (teacher
     forcing, the first version). own_state=True: on the network's own integrated pose
-    Θ_{0->t_m}, as when CLOAF is used (Euler integration with M steps); gradients flow
-    through the earlier steps (the Jacobian itself is treated as a constant)."""
+    Θ_{0->t_m}, as when CLOAF is used (Euler integration with M steps). The inputs are detached
+    (no gradient through the earlier steps' effect on the inputs): with the full gradient the
+    training diverged to NaN within 200 iterations."""
     B = th0.shape[0]
     sample = body.sample_surface(S)
     th0, th1 = th0.to(body.dtype), th1.to(body.dtype)
@@ -96,14 +97,10 @@ def trajectory_loss(body, net, th0, th1, S=1000, M=10, jac_method="fd", own_stat
     for m in range(M):
         t = m / M
         th_lin = th0 + t * (th1 - th0)                         # Θ~(t_m)
-        th_in = theta if own_state else th_lin
-        if own_state:
-            x_in = body.points(th_in, sample)                  # differentiable: depends on ω
-        else:
-            with torch.no_grad():
-                x_in = body.points(th_in, sample)
+        th_in = theta.detach() if own_state else th_lin
         with torch.no_grad():
-            J = body.jacobian(th_in.detach(), sample, method=jac_method)
+            x_in = body.points(th_in, sample)
+            J = body.jacobian(th_in, sample, method=jac_method)
         dt = torch.full((B,), 1.0 - t, device=th0.device)
         f = net(x_in.float(), th_in.float(), th1.float(), dt, x_target=x1)
         dtheta = pinv_solve(J, f.reshape(B, -1))               # differentiable through f
@@ -193,19 +190,27 @@ def main():
 
     t0 = time.time()
     running = []
+    n_skipped = 0
     it = start
     for it in range(start, a.iters):
         th0, th1 = sampler(a.batch)
         loss = trajectory_loss(body, net, th0, th1, a.S, a.M, jac_method=jac, own_state=a.own_state)
         opt.zero_grad()
-        loss.backward()
-        torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
-        opt.step()
-        running.append(loss.item())
+        ok = bool(torch.isfinite(loss))       # one bad batch must not destroy the network
+        if ok:
+            loss.backward()
+            ok = bool(torch.isfinite(torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)))
+        if ok:
+            opt.step()
+            running.append(loss.item())
+        else:
+            n_skipped += 1
+            if n_skipped <= 5 or n_skipped % 100 == 0:
+                print(f"it {it}: non-finite loss or gradient, batch skipped ({n_skipped} so far)", flush=True)
         if it - start < 100 and it % 10 == 0 and it > start:
             print(f"it {it:6d}  loss {loss.item():.3e}  ({time.time() - t0:.0f}s, "
                   f"{(time.time() - t0) / (it - start):.2f} s/it)", flush=True)
-        if it % 100 == 0:
+        if it % 100 == 0 and running:
             avg = sum(running) / len(running)
             running = []
             print(f"it {it:6d}  loss(avg100) {avg:.3e}  ({time.time() - t0:.0f}s)", flush=True)
