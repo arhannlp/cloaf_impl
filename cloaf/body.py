@@ -157,6 +157,30 @@ class SMPLBody(torch.nn.Module):
         return ((xp - xm) / (2 * eps)).transpose(1, 2)   # (B, 3S, d)
 
 
+_GPU_SOLVE = None   # None: not tried yet, True: works, False: use the CPU
+
+
+def _solve(A, b):
+    """torch.linalg.solve, with a CPU fallback: some PyTorch builds (e.g. 2.14+cu130 on Colab)
+    have no GPU kernel for the batched float64 solve on older GPUs such as the T4
+    ("no kernel image is available"). The systems are small (69x69), so the CPU is fast enough."""
+    global _GPU_SOLVE
+    if A.is_cuda and _GPU_SOLVE is not False:
+        try:
+            x = torch.linalg.solve(A, b)
+            _GPU_SOLVE = True
+            return x
+        except Exception as e:             # torch.AcceleratorError (CUDA error)
+            if _GPU_SOLVE or "no kernel image" not in str(e):
+                raise
+            _GPU_SOLVE = False
+            print("note: no GPU kernel for torch.linalg.solve on this device, solving on the CPU",
+                  flush=True)
+    if not A.is_cuda:
+        return torch.linalg.solve(A, b)
+    return torch.linalg.solve(A.cpu(), b.cpu()).to(A.device)
+
+
 def contact_constrained_solve(J, f, x, far_pairs, dist: float = 0.05, mu: float = 1e3,
                               iters: int = 4, max_pairs: int = 400, damping: float = 1e-10):
     """Least squares dΘ ≈ J^+ f, but close pairs of points on non-adjacent body parts
@@ -186,7 +210,7 @@ def contact_constrained_solve(J, f, x, far_pairs, dist: float = 0.05, mu: float 
         if len(ii) > max_pairs:
             keep = D[ii, jj].argsort()[:max_pairs]
             ii, jj = ii[keep], jj[keep]
-        dth = torch.linalg.solve(JtJ + lam * I, rhs)
+        dth = _solve(JtJ + lam * I, rhs)
         if len(ii) == 0:
             out.append(dth)
             n_active.append(0)
@@ -202,7 +226,7 @@ def contact_constrained_solve(J, f, x, far_pairs, dist: float = 0.05, mu: float 
                 break
             active |= viol
             Aa = A[active]
-            dth = torch.linalg.solve(JtJ + mu_eff * Aa.T @ Aa + lam * I, rhs)
+            dth = _solve(JtJ + mu_eff * Aa.T @ Aa + lam * I, rhs)
         out.append(dth)
         n_active.append(int(active.sum()))
     return torch.stack(out), n_active
@@ -221,4 +245,4 @@ def pinv_solve(J, f, damping: float = 1e-10, weights=None):
     lam = damping * JtJ.diagonal(dim1=1, dim2=2).mean(-1, keepdim=True)[..., None] + 1e-12
     I = torch.eye(J.shape[-1], dtype=J.dtype, device=J.device)
     rhs = Jt @ f.double()[..., None]
-    return torch.linalg.solve(JtJ + lam * I, rhs)[..., 0]
+    return _solve(JtJ + lam * I, rhs)[..., 0]
