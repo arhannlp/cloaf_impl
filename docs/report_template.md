@@ -123,6 +123,23 @@ The training loss evaluates the network on the straight path between Θ0 and Θ1
 - Body shape is not the cause (similar with mean and random shapes), and neither is only the far start (it fails at 4 frames too).
 - This agrees with the training loss: 0.23x of a zero field at 25.5k iterations, against 0.06x for the point target (Sec. 4). The network is under-trained; the loss values alone made this look less severe than it is.
 
+### Diagnosis on 64 fixed training pairs (overfit test, pairs up to 30 frames apart)
+
+A fresh network trained only on 64 pose pairs (`cloaf.train --fixed_pairs 64`, 45 min, ~2000 iterations, lr 1e-4), then integrated on 16 of these pairs (`rollout_test.py --fixed_pairs 64`); mean vertex distance to the target, before: 106.8 mm.
+
+| Training | Loss vs zero field | RK4 | Euler (training time points) | smooth_target / point_target |
+|---|---|---|---|---|
+| straight path (teacher forcing, as in the main run) | 0.055x | 54.0 mm | 50.9 mm | 5.3 / 4.5 mm |
+| own integrated pose, input gradient kept | diverged to NaN after ~150 it. | – | – | |
+| own integrated pose, inputs detached | 0.45–1.2x, unstable | 76.1 mm | | |
+
+- Even on its own training pairs, the network covers only half of the way, although its training loss is below that of the point-target field.
+- Not the time points: Euler at exactly the training time points gives the same result as RK4.
+- The loss does not force the end point strongly: it averages the deviation from the straight path in Θ over 10 time points, and the final position is one of them. A network can therefore have a low loss and still stop half way. (The point-target field has a similar loss for the opposite reason: it moves straight in point space, away from the straight path in Θ in the middle, but ends at the target.)
+- Training on the network's own states (as the network is used) did not help in this simple form.
+
+**Open:** why the network does not learn to reach the target. Candidates: the loss weighting (end point), the Fourier feature frequencies (up to 2^6 π, very sensitive to small input changes), the per-point architecture, and details of Eq. 9 the paper does not spell out.
+
 **Decision:** Table 2 and 4 are reported with the training-free field `smooth_target`, which depends on position only (the condition of the non-intersection argument) and needs no training. The network results above are reported as the outcome of the training attempt.
 
 ### Table 2 / Table 4 with `smooth_target` (first 150 frames of every track, ~5,500 frames)
