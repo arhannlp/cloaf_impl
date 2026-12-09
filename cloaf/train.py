@@ -80,7 +80,11 @@ class PairSampler:
 
 
 # ---------------------------------------------------------------------- #
-def trajectory_loss(body, net, th0, th1, S=1000, M=10, jac_method="fd"):
+def trajectory_loss(body, net, th0, th1, S=1000, M=10, jac_method="fd", own_state=False):
+    """Eq. 9. own_state=False: the field is evaluated on the straight path Θ~(t_m) (teacher
+    forcing, the first version). own_state=True: on the network's own integrated pose
+    Θ_{0->t_m}, as when CLOAF is used (Euler integration with M steps); gradients flow
+    through the earlier steps (the Jacobian itself is treated as a constant)."""
     B = th0.shape[0]
     sample = body.sample_surface(S)
     th0, th1 = th0.to(body.dtype), th1.to(body.dtype)
@@ -92,11 +96,16 @@ def trajectory_loss(body, net, th0, th1, S=1000, M=10, jac_method="fd"):
     for m in range(M):
         t = m / M
         th_lin = th0 + t * (th1 - th0)                         # Θ~(t_m)
+        th_in = theta if own_state else th_lin
+        if own_state:
+            x_in = body.points(th_in, sample)                  # differentiable: depends on ω
+        else:
+            with torch.no_grad():
+                x_in = body.points(th_in, sample)
         with torch.no_grad():
-            x_lin = body.points(th_lin, sample)
-            J = body.jacobian(th_lin, sample, method=jac_method)   # does not depend on ω
+            J = body.jacobian(th_in.detach(), sample, method=jac_method)
         dt = torch.full((B,), 1.0 - t, device=th0.device)
-        f = net(x_lin.float(), th_lin.float(), th1.float(), dt, x_target=x1)
+        f = net(x_in.float(), th_in.float(), th1.float(), dt, x_target=x1)
         dtheta = pinv_solve(J, f.reshape(B, -1))               # differentiable through f
         theta = theta + dtheta / M                             # Euler step
         th_lin_next = th0 + (m + 1) / M * (th1 - th0)
@@ -126,6 +135,9 @@ def main():
                          "T4 float64 is ~30x slower; float32 + forward-mode AD is accurate enough here")
     ap.add_argument("--jac", default=None, choices=["fd", "jacfwd"],
                     help="Jacobian method (default: jacfwd for float32, fd for float64)")
+    ap.add_argument("--own_state", action="store_true",
+                    help="evaluate the field on its own integrated pose (as in use), not on the "
+                         "straight path between the poses (teacher forcing)")
     ap.add_argument("--fixed_pairs", type=int, default=0,
                     help="overfit test: train on this many fixed pose pairs only (0 = all data). If the "
                          "loss does not get far below the zero-field loss printed at the start, the "
@@ -141,7 +153,8 @@ def main():
     if a.precision == "float32" and jac == "fd":
         print("warning: finite differences in float32 are inaccurate; use --jac jacfwd")
     body = SMPLBody(a.smpl, device=a.device, dtype=dtype)
-    print(f"training with {a.precision}, Jacobian: {jac}, batch {a.batch}, M {a.M}, S {a.S}", flush=True)
+    print(f"training with {a.precision}, Jacobian: {jac}, batch {a.batch}, M {a.M}, S {a.S}"
+          f"{', field on its own state' if a.own_state else ''}", flush=True)
     net = MotionField().to(a.device)
     opt = torch.optim.Adam(net.parameters(), lr=a.lr)
     sampler = PairSampler(a.amass, max_gap=a.max_gap, device=a.device)
@@ -183,7 +196,7 @@ def main():
     it = start
     for it in range(start, a.iters):
         th0, th1 = sampler(a.batch)
-        loss = trajectory_loss(body, net, th0, th1, a.S, a.M, jac_method=jac)
+        loss = trajectory_loss(body, net, th0, th1, a.S, a.M, jac_method=jac, own_state=a.own_state)
         opt.zero_grad()
         loss.backward()
         torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)

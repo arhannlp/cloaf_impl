@@ -41,6 +41,7 @@ def main():
     ap.add_argument("--M", type=int, default=10)
     ap.add_argument("--S", type=int, default=1000)
     ap.add_argument("--max_gap", type=int, default=4)
+    ap.add_argument("--own_state", action="store_true", help="as cloaf.train --own_state")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = ap.parse_args()
 
@@ -58,7 +59,8 @@ def main():
             seed = torch.randint(0, 2 ** 31, (1,)).item()
             for k, f in fields.items():
                 torch.manual_seed(seed)            # same surface sample for every field
-                sums[k] += trajectory_loss(body, f, th0, th1, a.S, a.M, jac_method="jacfwd").item()
+                sums[k] += trajectory_loss(body, f, th0, th1, a.S, a.M, jac_method="jacfwd",
+                                                own_state=a.own_state).item()
     ref = sums["zero field"]
     print(f"{'field':14s} {'loss':>10s} {'vs zero field':>14s}")
     for k, v in sums.items():
