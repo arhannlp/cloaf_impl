@@ -146,6 +146,7 @@ def main():
     opt = torch.optim.Adam(net.parameters(), lr=a.lr)
     sampler = PairSampler(a.amass, max_gap=a.max_gap, device=a.device)
     if a.fixed_pairs:
+        torch.manual_seed(0)                # the same pairs again with --resume
         th0s, th1s = [], []
         while sum(len(x) for x in th0s) < a.fixed_pairs:
             x0, x1 = sampler(a.batch)
