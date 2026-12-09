@@ -35,6 +35,8 @@ def main():
     ap.add_argument("--gaps", type=int, nargs="*", default=[4, 30])
     ap.add_argument("--betas_std", type=float, nargs="*", default=[0.0, 1.0])
     ap.add_argument("--steps", type=int, default=10)
+    ap.add_argument("--method", default="rk4", choices=["rk4", "euler"],
+                    help="euler with 10 steps = exactly the time points seen in training (t = 0, 0.1, ...)")
     ap.add_argument("--fixed_pairs", type=int, default=0,
                     help="use the pairs of the overfit test (cloaf.train --fixed_pairs N --max_gap G "
                          "--batch B): same seed, same sampler; starts: the pair's own Θ0 and the rest pose")
@@ -63,10 +65,10 @@ def main():
         a.betas_std = [0.0]
     fields = {"network": make_field(a.field, device=a.device),
               "smooth_target": make_field("smooth_target"), "point_target": make_field("point_target")}
-    opts = dict(method="rk4", options=dict(step_size=1.0 / a.steps))
+    opts = dict(method=a.method, options=dict(step_size=1.0 / a.steps))
     dev, f64 = body.device, body.dtype
 
-    print(f"{min(a.eval_pairs, a.fixed_pairs) if a.fixed_pairs else len(idx)} AMASS pairs, RK4 {a.steps} steps; mean vertex distance to the target (mm)")
+    print(f"{min(a.eval_pairs, a.fixed_pairs) if a.fixed_pairs else len(idx)} AMASS pairs, {a.method} {a.steps} steps; mean vertex distance to the target (mm)")
     print(f"{'start':8s} {'betas std':>9s} {'before':>8s} " + " ".join(f"{k:>14s}" for k in fields))
     for bstd in a.betas_std:
         g = torch.Generator().manual_seed(1)
