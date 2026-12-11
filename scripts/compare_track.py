@@ -79,21 +79,28 @@ def main():
     counts = [np.asarray(x["counts"][:n]) for _, x in runs]
     v_in = verts[0]
 
-    print(f"{a.key}: {n} frames")
+    # transitions and changed frames of the LAST run, applied to every run, so the input's
+    # acceleration at the same frames is the baseline
+    ref_changed = np.abs(verts[-1] - v_in).max(axis=(1, 2)) > 1e-6
+    tr = transitions(ref_changed)
+    chg = ref_changed.copy()
+    chg[[0, -1]] = False
+
+    print(f"{a.key}: {n} frames, {ref_changed.sum()} changed by {runs[-1][0]}, {tr.sum()} transition frames")
     print(f"{'':14s} {'changed':>8s} {'Col@0':>6s} {'Col@8':>6s} {'Col@100':>7s} {'dist mm':>8s} "
-          f"{'accel':>6s} {'accel@trans':>11s} {'max accel':>9s}")
+          f"{'accel':>6s} {'accel@chg':>9s} {'accel@trans':>11s} {'max accel':>9s}")
     rows = []
     for (name, _), v, c in zip(runs, verts, counts):
         changed = np.abs(v - v_in).max(axis=(1, 2)) > 1e-6
         dist = 1000 * np.linalg.norm(v - v_in, axis=-1).mean(-1)
         acc = accel_mm(v)
-        tr = transitions(changed)
         rows.append((name, changed, dist, acc, c))
         print(f"{name:14s} {changed.sum():8d} {100 * (c > 0).mean():5.1f}% {100 * (c > 8).mean():5.1f}% "
               f"{100 * (c > 100).mean():6.1f}% {dist.mean():8.1f} {acc[1:-1].mean():6.2f} "
+              f"{(acc[chg].mean() if chg.any() else float('nan')):9.2f} "
               f"{(acc[tr].mean() if tr.any() else float('nan')):11.2f} {acc.max():9.2f}")
     print("dist: mean vertex distance to the input; accel: mean vertex acceleration (mm/frame^2);"
-          " accel@trans: at switches between unchanged and changed frames")
+          " accel@chg / accel@trans: on the frames changed by / at the switches of the last run")
 
     import matplotlib
     matplotlib.use("Agg")

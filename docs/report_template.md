@@ -338,12 +338,27 @@ What the per-frame view shows:
 
 ## 6. Observations from the animations
 
-(watch `*_net_all.npz`, `*_net_colliding_only.npz`, `*_smooth_target_all.npz` with `scripts/view_results.py`)
+Three 3DPW tracks from the Table 2 runs (first 150 frames, `smooth_target`), compared with `scripts/compare_track.py` (notebook cell V): per-frame colliding vertices, mean vertex distance to the HMR2.0 input and mean vertex acceleration, plus a side-by-side GIF with colliding faces in red. "paper" corrects every frame (plain J^†); "ours" only frames with > 50 colliding vertices (contact constraint, return phase, smoothing).
 
-- Which intersections are corrected:
-- Where the movement changes in an undesirable way:
-- `all` vs `colliding_only`: what happens at the transitions:
-- (screenshots)
+| Track | Method | changed | Col@0 | Col@8 | Col@100 | dist mm | accel | max accel |
+|---|---|---|---|---|---|---|---|---|
+| downtown_arguing_00/1 | HMR2.0 | 0 | 87.3 % | 86.7 % | 72.7 % | 0.0 | 9.39 | 47.9 |
+| | paper | 150 | 86.7 % | 85.3 % | 41.3 % | 7.5 | 11.15 | 45.1 |
+| | ours | 127 | 70.0 % | 64.0 % | 0.0 % | 15.9 | 3.89 | 47.9 |
+| downtown_upstairs_00/0 | HMR2.0 | 0 | 71.3 % | 67.3 % | 52.7 % | 0.0 | 14.58 | 102.9 |
+| | paper | 150 | 72.0 % | 67.3 % | 34.0 % | 4.3 | 17.12 | 97.9 |
+| | ours | 97 | 31.3 % | 25.3 % | 0.0 % | 13.0 | 7.39 | 24.6 |
+| office_phoneCall_00/1 | HMR2.0 | 0 | 74.7 % | 67.3 % | 30.7 % | 0.0 | 9.23 | 31.2 |
+| | paper | 150 | 72.7 % | 62.7 % | 26.0 % | 2.3 | 10.86 | 36.0 |
+| | ours | 73 | 58.7 % | 40.0 % | 0.0 % | 7.8 | 6.09 | 28.2 |
+
+(accel in mm/frame²; dist = mean vertex distance to the input in mm)
+
+- **Paper protocol (every frame) adds jitter.** It changes every frame but only by a few mm, collisions mostly stay, and the mean acceleration is *higher* than the input on all three tracks (+16–19 %). In stretches with persistent collisions the output alternates frame by frame (e.g. upstairs frames 0–30: colliding vertices ~100 / ~10, distance to input ~14 / ~3 mm, acceleration spikes of ~25 vs ~4 in the input). Probable cause: the start pose Θ0 switches between the previous output (when it has ≤ 8 colliding vertices) and an older collision-free output, and the plain J^† projection lands in a different place from each start. This is our implementation of the start rule; the paper does not describe what happens when the previous output collides.
+- **Ours removes the large intersections** (Col@100 0 % on all three tracks) and the corrected stretches are smooth. Inside corrected stretches the acceleration falls to ~1–3 mm/frame², below the input (the temporal smoothing also removes HMR2.0's frame-to-frame noise there; over all 5,550 frames Accel error vs ground truth improves 13.6 → 12.4, so this is not over-smoothing on average). The price is a larger deviation from the input: up to 30–50 mm mean vertex distance in deep collisions (upstairs frames 76–90, arguing 80–92), compared with ≤ 15 mm for paper.
+- **Residual contacts in ours:** in many corrected stretches 20–40 vertices stay in contact (arguing frames 0–35 and 115–150). The contact constraint stops point pairs closer than 5 cm from approaching further but does not push them apart, so contacts that are deep enough to count as intersections remain. Together with the unchanged frames with ≤ 50 colliding vertices, this explains why Col@0/Col@8 are only partly reduced.
+- **Transitions (colliding_only):** no acceleration spikes appear at the boundaries of the corrected stretches that exceed the input's own acceleration; the largest spikes (arguing frame 57, upstairs frame 76) are already in HMR2.0. The distance to the input ramps up and down over 2–5 frames at entry and exit (e.g. upstairs 73–78: 0 → 46 mm, 98–105: 25 → 0 mm), which is visible in the animation as the arm moving away from the body and back. Quantitative comparison with the input at the same frames: `accel@trans` column of `compare_track.py` (to be filled).
+- Plots and GIFs: `results/compare/<track>.png|.gif` on Drive (not in the repository).
 
 ## 7. Limitations and open questions
 
@@ -361,4 +376,4 @@ What the per-frame view shows:
 2. Contact the authors for code or a checkpoint, to separate implementation issues from training issues.
 3. Run HMR2.0 on 3DPW-test; calibrate the collision detector against Table 1 (HMR2.0 Col@0 = 39.2 %).
 4. CLOAF on 3DPW: reproduce Table 2 (82.3 / 53.2 / 9.4 / 0.0 %) and Table 4.
-5. Extension: systematic comparison of `all` vs `colliding_only`, focusing on transitions, once the field works.
+5. Extension: `all` vs `colliding_only` on more tracks (Sec. 6); fix the start-pose rule of the paper protocol (jitter) and test a soft fade-in/out at the transitions.
