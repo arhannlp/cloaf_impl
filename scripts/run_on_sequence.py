@@ -32,7 +32,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cloaf.body import SMPLBody, L_SHOULDER, R_SHOULDER  # noqa: E402
 from cloaf.integrate import PointTargetField, SmoothTargetField, correct_sequence  # noqa: E402
-from cloaf.model import MotionField  # noqa: E402
+from cloaf.model import load_field  # noqa: E402
 
 
 def load_sequence(path, fps, start, frames):
@@ -154,8 +154,7 @@ def main():
     elif a.field == "smooth_target":
         field = SmoothTargetField(a.sigma)
     else:
-        field = MotionField().to(body.device).eval()
-        field.load_state_dict(torch.load(a.field, map_location=body.device))
+        field = load_field(a.field, body.device)
     solve_kw = dict(method="rk4", options=dict(step_size=0.1)) if a.solver == "rk4" else {}
     solve_kw.update(contact_weight=a.contact_weight, contact_tau=a.contact_tau,
                     contact_dist=a.contact_dist)

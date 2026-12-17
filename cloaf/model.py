@@ -55,10 +55,21 @@ class DenseConcatMLP(nn.Module):
 
 
 class MotionField(nn.Module):
-    def __init__(self, pose_dim=69, n_freq=20, hidden=256, code_dim=256):
+    """body_n_freq / body_log2: Fourier features of the pose inputs Θ(t), Θ1, Δt. The default
+    (20 frequencies up to 2^6 π, as for the points) makes the body code change completely for a
+    pose change of ~0.01 rad, so the field is not smooth in Θ(t) and cannot generalise off the
+    training states. body_n_freq=4, body_log2=1 keeps frequencies of π..2π (pose angles are ~±π).
+    delta=True also gives the unit pose direction (Θ1-Θ(t))/|Θ1-Θ(t)| and its norm without Fourier
+    features: the ideal output J(x)(Θ1-Θ(t)) / (mean distance) is linear in it."""
+    def __init__(self, pose_dim=69, n_freq=20, hidden=256, code_dim=256,
+                 body_n_freq=20, body_log2=6.0, delta=False):
         super().__init__()
+        self.config = dict(pose_dim=pose_dim, n_freq=n_freq, hidden=hidden, code_dim=code_dim,
+                           body_n_freq=body_n_freq, body_log2=body_log2, delta=delta)
         self.ff = FourierFeatures(n_freq)
-        d_body = self.ff.out_dim(2 * pose_dim + 1)
+        self.body_ff = FourierFeatures(body_n_freq, body_log2)
+        self.delta = delta
+        d_body = self.body_ff.out_dim(2 * pose_dim + 1) + (pose_dim + 1 if delta else 0)
         self.body_enc = nn.Sequential(nn.Linear(d_body, code_dim), nn.LeakyReLU(0.02),
                                       nn.Linear(code_dim, code_dim))
         self.point_net = DenseConcatMLP(self.ff.out_dim(3) + code_dim, 3, hidden, 6)
@@ -72,7 +83,12 @@ class MotionField(nn.Module):
         returns  : (B,S,3) velocities dX/dt
         """
         B, S, _ = x.shape
-        z = self.body_enc(self.ff(torch.cat([theta_t, theta_1, dt[:, None]], -1)))
+        b = self.body_ff(torch.cat([theta_t, theta_1, dt[:, None]], -1))
+        if self.delta:
+            d = theta_1 - theta_t
+            n = d.norm(dim=-1, keepdim=True)
+            b = torch.cat([b, d / n.clamp_min(1e-6), n], -1)
+        z = self.body_enc(b)
         h = torch.cat([self.ff(x), z[:, None].expand(B, S, -1)], -1)
         v = self.point_net(h)
         if x_target is not None:
@@ -82,3 +98,19 @@ class MotionField(nn.Module):
             speed = (x_target - x).norm(dim=-1).mean(-1) / dt.clamp_min(DT_MIN)   # (B,)
             v = v * speed[:, None, None]
         return v
+
+
+def save_field(net, path):
+    torch.save({"config": net.config, "state_dict": net.state_dict()}, path)
+
+
+def load_field(path, device="cpu"):
+    """Checkpoint from save_field, or plain weights of the original MotionField()."""
+    obj = torch.load(path, map_location=device)
+    if isinstance(obj, dict) and "config" in obj:
+        net = MotionField(**obj["config"])
+        net.load_state_dict(obj["state_dict"])
+    else:
+        net = MotionField()
+        net.load_state_dict(obj)
+    return net.to(device).eval()

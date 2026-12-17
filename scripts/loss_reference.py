@@ -22,7 +22,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cloaf.body import SMPLBody  # noqa: E402
 from cloaf.integrate import PointTargetField  # noqa: E402
-from cloaf.model import MotionField  # noqa: E402
+from cloaf.model import load_field  # noqa: E402
 from cloaf.train import PairSampler, trajectory_loss  # noqa: E402
 
 
@@ -46,8 +46,7 @@ def main():
     a = ap.parse_args()
 
     body = SMPLBody(a.smpl, device=a.device, dtype=torch.float32)
-    net = MotionField().to(a.device).eval()
-    net.load_state_dict(torch.load(a.field, map_location=a.device))
+    net = load_field(a.field, a.device)
     fields = {"zero field": ZeroField(), "point target": PointTargetField(), "network": net}
     sampler = PairSampler(a.amass, max_gap=a.max_gap, device=a.device)
 

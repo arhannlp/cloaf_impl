@@ -43,6 +43,8 @@ def main():
     ap.add_argument("--max_gap", type=int, default=30, help="with --fixed_pairs: as in training")
     ap.add_argument("--eval_pairs", type=int, default=16, help="with --fixed_pairs: evaluate the first n")
     ap.add_argument("--batch", type=int, default=16, help="with --fixed_pairs: as in training")
+    ap.add_argument("--sensitivity", action="store_true",
+                    help="only: how much does the field's output change when Θ(t) moves by 0.01 rad?")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = ap.parse_args()
 
@@ -65,6 +67,9 @@ def main():
         a.betas_std = [0.0]
     fields = {"network": make_field(a.field, device=a.device),
               "smooth_target": make_field("smooth_target"), "point_target": make_field("point_target")}
+    if a.sensitivity:
+        return sensitivity(body, fields, F1 if a.fixed_pairs else None, F0 if a.fixed_pairs else None,
+                           pose, seq, idx, G, a)
     opts = dict(method=a.method, options=dict(step_size=1.0 / a.steps))
     dev, f64 = body.device, body.dtype
 
@@ -93,6 +98,49 @@ def main():
                         res[k].append((body.vertices(traj[-1], be) - v1).norm(dim=-1).mean().item())
             print(f"{start:8s} {bstd:9.1f} {1000 * np.mean(before):8.1f} "
                   + " ".join(f"{1000 * np.mean(v):14.1f}" for v in res.values()), flush=True)
+
+
+def sensitivity(body, fields, F1, F0, pose, seq, idx, G, a):
+    """Relative change of the output |f(Θ+δ) - f(Θ)| / |f(Θ)| at t = 0.5 on the straight path,
+    for random pose changes δ of 0.01 rad per parameter (about the change between two 30 fps
+    frames). A field that is smooth in the pose (smooth_target, point_target) changes by a few %;
+    a much larger change means the network's output is unusable away from its training states."""
+    from cloaf.body import pinv_solve
+    dev, f64 = body.device, body.dtype
+    sample = body.sample_surface(1000)
+    if F1 is not None:
+        n = min(a.eval_pairs, len(F1))
+        th0, th1 = F0[:n].to(dev, f64), F1[:n].to(dev, f64)
+    else:
+        th1 = torch.stack([pose[i + G] for i in idx]).to(dev, f64)
+        th0 = torch.stack([pose[i] for i in idx]).to(dev, f64)
+    t = 0.5
+    th = th0 + t * (th1 - th0)
+    B = len(th)
+    dt = torch.full((B,), 1 - t, device=dev)
+    g = torch.Generator(device="cpu").manual_seed(2)
+    print(f"{B} pairs, output change for a pose change of eps rad per parameter (relative, %)")
+    print(f"{'eps':>6s} " + " ".join(f"{k:>14s}" for k in fields) + "   (pose velocity J^+ f, same)")
+    with torch.no_grad():
+        x1 = body.points(th1, sample)
+        x = body.points(th, sample)
+        J = body.jacobian(th, sample)
+        base = {k: f(x.float(), th.float(), th1.float(), dt.float(), x_target=x1.float()).to(f64)
+                for k, f in fields.items()}
+        for eps in [0.001, 0.01, 0.05]:
+            d = eps * torch.randn(th.shape, generator=g, dtype=f64).to(dev)
+            thp = th + d
+            xp = body.points(thp, sample)
+            Jp = body.jacobian(thp, sample)
+            out, outp = [], []
+            for k, f in fields.items():
+                fp = f(xp.float(), thp.float(), th1.float(), dt.float(), x_target=x1.float()).to(f64)
+                out.append(100 * ((fp - base[k]).norm(dim=(1, 2)) / base[k].norm(dim=(1, 2))).mean().item())
+                w = pinv_solve(J, base[k].reshape(B, -1))
+                wp = pinv_solve(Jp, fp.reshape(B, -1))
+                outp.append(100 * ((wp - w).norm(dim=-1) / w.norm(dim=-1)).mean().item())
+            print(f"{eps:6.3f} " + " ".join(f"{v:13.1f}%" for v in out)
+                  + "   " + " ".join(f"{v:.1f}%" for v in outp), flush=True)
 
 
 if __name__ == "__main__":

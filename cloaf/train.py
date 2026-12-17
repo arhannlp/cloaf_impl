@@ -20,7 +20,7 @@ import numpy as np
 import torch
 
 from .body import SMPLBody, pinv_solve
-from .model import MotionField
+from .model import MotionField, save_field
 
 
 # ---------------------------------------------------------------------- #
@@ -139,6 +139,11 @@ def main():
                     help="overfit test: train on this many fixed pose pairs only (0 = all data). If the "
                          "loss does not get far below the zero-field loss printed at the start, the "
                          "network cannot fit even a few pairs (a model or code problem, not too little training)")
+    ap.add_argument("--body_ff", default="high", choices=["high", "low"],
+                    help="Fourier features of the pose inputs: high = 20 frequencies up to 2^6 pi (first "
+                         "version), low = 4 frequencies pi..2pi (smooth in the pose)")
+    ap.add_argument("--delta", action="store_true",
+                    help="also give the network the pose direction Θ1-Θ(t) (see MotionField)")
     ap.add_argument("--resume", action="store_true",
                     help="continue from <out>.state (network, optimizer, iteration)")
     a = ap.parse_args()
@@ -152,7 +157,9 @@ def main():
     body = SMPLBody(a.smpl, device=a.device, dtype=dtype)
     print(f"training with {a.precision}, Jacobian: {jac}, batch {a.batch}, M {a.M}, S {a.S}"
           f"{', field on its own state' if a.own_state else ''}", flush=True)
-    net = MotionField().to(a.device)
+    cfg = dict(delta=a.delta, **(dict(body_n_freq=4, body_log2=1.0) if a.body_ff == "low" else {}))
+    net = MotionField(**cfg).to(a.device)
+    print(f"network: {net.config}", flush=True)
     opt = torch.optim.Adam(net.parameters(), lr=a.lr)
     sampler = PairSampler(a.amass, max_gap=a.max_gap, device=a.device)
     if a.fixed_pairs:
@@ -185,7 +192,7 @@ def main():
         Path(log_path).write_text("iteration,loss,seconds\n")
 
     def save(it):
-        torch.save(net.state_dict(), a.out)  # plain weights: what the scripts load
+        save_field(net, a.out)               # config + weights: what the scripts load
         torch.save({"net": net.state_dict(), "opt": opt.state_dict(), "it": it}, state_path)
 
     t0 = time.time()

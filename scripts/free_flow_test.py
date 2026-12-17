@@ -35,7 +35,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 from cloaf.body import SMPLBody  # noqa: E402
 from cloaf.integrate import CLOAFODE, PointTargetField, SmoothTargetField  # noqa: E402
-from cloaf.model import DT_MIN, MotionField  # noqa: E402
+from cloaf.model import DT_MIN, load_field  # noqa: E402
 from run_on_sequence import corrupt, load_sequence  # noqa: E402
 
 
@@ -107,8 +107,7 @@ def main():
     kind = a.field if a.field in ("smooth_target", "point_target") else "network"
     net = None
     if kind == "network":
-        net = MotionField().to(body.device).eval()
-        net.load_state_dict(torch.load(a.field, map_location=body.device))
+        net = load_field(a.field, body.device)
         proj_field = net
     else:
         proj_field = SmoothTargetField(a.sigma) if kind == "smooth_target" else PointTargetField()

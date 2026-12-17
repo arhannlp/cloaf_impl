@@ -24,7 +24,7 @@ import time
 import torch
 
 from .integrate import PointTargetField, SmoothTargetField, correct_per_frame, correct_sequence
-from .model import MotionField
+from .model import load_field
 
 DEFAULTS = dict(
     field="smooth_target",   # or "point_target", or a path to a trained MotionField checkpoint
@@ -48,9 +48,7 @@ def make_field(field, sigma=0.03, device="cpu"):
         return SmoothTargetField(sigma)
     if field == "point_target":
         return PointTargetField()
-    net = MotionField().to(device).eval()
-    net.load_state_dict(torch.load(field, map_location=device))
-    return net
+    return load_field(field, device)
 
 
 def jerk_mm(body, poses, betas=None, global_orient=None):
