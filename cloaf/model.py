@@ -112,5 +112,7 @@ def load_field(path, device="cpu"):
         net.load_state_dict(obj["state_dict"])
     else:
         net = MotionField()
+        obj = dict(obj)
+        obj.setdefault("body_ff.freqs", net.body_ff.freqs)   # older checkpoints: same as ff.freqs
         net.load_state_dict(obj)
     return net.to(device).eval()
