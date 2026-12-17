@@ -45,6 +45,9 @@ def main():
     ap.add_argument("--batch", type=int, default=16, help="with --fixed_pairs: as in training")
     ap.add_argument("--sensitivity", action="store_true",
                     help="only: how much does the field's output change when Θ(t) moves by 0.01 rad?")
+    ap.add_argument("--tf_check", action="store_true",
+                    help="only: the training loss and the end-point distance with the field evaluated on "
+                         "the straight path (as in training) vs on its own pose (as in use), Euler M steps")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = ap.parse_args()
 
@@ -67,6 +70,9 @@ def main():
         a.betas_std = [0.0]
     fields = {"network": make_field(a.field, device=a.device),
               "smooth_target": make_field("smooth_target"), "point_target": make_field("point_target")}
+    if a.tf_check:
+        return tf_check(body, fields, F1 if a.fixed_pairs else None, F0 if a.fixed_pairs else None,
+                        pose, idx, G, a)
     if a.sensitivity:
         return sensitivity(body, fields, F1 if a.fixed_pairs else None, F0 if a.fixed_pairs else None,
                            pose, seq, idx, G, a)
@@ -98,6 +104,54 @@ def main():
                         res[k].append((body.vertices(traj[-1], be) - v1).norm(dim=-1).mean().item())
             print(f"{start:8s} {bstd:9.1f} {1000 * np.mean(before):8.1f} "
                   + " ".join(f"{1000 * np.mean(v):14.1f}" for v in res.values()), flush=True)
+
+
+def tf_check(body, fields, F1, F0, pose, idx, G, a):
+    """Is the training loss a faithful measure of what happens in use?
+    tf  : the field sees the straight-path pose Θ~(t_m) (teacher forcing, = cloaf.train)
+    own : the field sees its own integrated pose (= use; Euler instead of RK4)
+    loss: Eq. 9 as in training, relative to the zero field. end: mean vertex distance to Θ1 (mm).
+    tf end small but own end large -> the network relies on being exactly on the path.
+    tf end large although the loss is low -> the loss does not measure reaching the target."""
+    from cloaf.body import pinv_solve
+    dev, f64 = body.device, body.dtype
+    if F1 is not None:
+        n = min(a.eval_pairs, len(F1))
+        th0, th1 = F0[:n].to(dev, f64), F1[:n].to(dev, f64)
+    else:
+        th1 = torch.stack([pose[i + G] for i in idx]).to(dev, f64)
+        th0 = torch.stack([pose[i] for i in idx]).to(dev, f64)
+    B, M = len(th0), a.steps
+    g = torch.Generator(device=body.device).manual_seed(0)
+    sample = body.sample_surface(1000, generator=g)
+    zero = lambda x, *args, **kw: torch.zeros_like(x)
+    with torch.no_grad():
+        x1 = body.points(th1, sample)
+        v1 = body.vertices(th1)
+
+        def run(f, own):
+            theta, loss, ends = th0, 0.0, []
+            for m in range(M):
+                t = m / M
+                th_lin = th0 + t * (th1 - th0)
+                th_in = theta if own else th_lin
+                x = body.points(th_in, sample)
+                J = body.jacobian(th_in, sample)
+                dt = torch.full((B,), 1.0 - t, device=dev)
+                v = f(x.float(), th_in.float(), th1.float(), dt.float(), x_target=x1.float()).to(f64)
+                theta = theta + pinv_solve(J, v.reshape(B, -1)) / M
+                x_ref = body.points(th0 + (m + 1) / M * (th1 - th0), sample)
+                loss = loss + ((body.points(theta, sample) - x_ref) ** 2).sum(-1).mean().item()
+            end = 1000 * (body.vertices(theta) - v1).norm(dim=-1).mean().item()
+            return loss / M, end
+
+        l0, e0 = run(zero, False)
+        print(f"{B} pairs, Euler {M} steps; zero field: loss {l0:.3e}, end {e0:.1f} mm")
+        print(f"{'field':14s} {'loss tf':>8s} {'end tf mm':>9s} {'loss own':>8s} {'end own mm':>10s}")
+        for k, f in fields.items():
+            lt, et = run(f, False)
+            lo, eo = run(f, True)
+            print(f"{k:14s} {lt / l0:7.3f}x {et:9.1f} {lo / l0:7.3f}x {eo:10.1f}", flush=True)
 
 
 def sensitivity(body, fields, F1, F0, pose, seq, idx, G, a):
