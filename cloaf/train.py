@@ -113,6 +113,31 @@ def trajectory_loss(body, net, th0, th1, S=1000, M=10, jac_method="fd", own_stat
     return loss / M
 
 
+def velocity_loss(body, net, th0, th1, S=1000, noise=0.05, jac_method="fd"):
+    """Closed-loop alternative to Eq. 9 (not in the paper). At a random time t on the straight
+    path, optionally moved off the path by Gaussian pose noise (std U(0,1)*noise rad per
+    parameter), the field must give the velocity that leads straight from the CURRENT pose to
+    Θ1 in the remaining time: v* = J(Θ) (Θ1 - Θ) / (1 - t). Each state is supervised on its own,
+    so the field also learns to correct deviations, which the teacher-forced trajectory loss
+    never shows it. Loss relative to |v*|^2 per sample (zero field = 1)."""
+    B = th0.shape[0]
+    sample = body.sample_surface(S)
+    th0, th1 = th0.to(body.dtype), th1.to(body.dtype)
+    t = 0.9 * torch.rand(B, device=th0.device, dtype=th0.dtype)        # dt >= 0.1 (DT_MIN)
+    th = th0 + t[:, None] * (th1 - th0)
+    if noise:
+        th = th + noise * torch.rand(B, 1, device=th.device, dtype=th.dtype) * torch.randn_like(th)
+    dt = 1.0 - t
+    with torch.no_grad():
+        x = body.points(th, sample)
+        x1 = body.points(th1, sample)
+        J = body.jacobian(th, sample, method=jac_method)
+        v_star = (J @ ((th1 - th) / dt[:, None])[..., None])[..., 0].reshape(B, -1, 3).float()
+    f = net(x.float(), th.float(), th1.float(), dt.float(), x_target=x1.float())
+    err = ((f - v_star) ** 2).sum(-1).mean(-1)
+    return (err / (v_star ** 2).sum(-1).mean(-1).clamp_min(1e-12)).mean()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--smpl", required=True)
@@ -139,6 +164,11 @@ def main():
                     help="overfit test: train on this many fixed pose pairs only (0 = all data). If the "
                          "loss does not get far below the zero-field loss printed at the start, the "
                          "network cannot fit even a few pairs (a model or code problem, not too little training)")
+    ap.add_argument("--loss", default="traj", choices=["traj", "velocity"],
+                    help="traj = Eq. 9 (trajectory, teacher forcing unless --own_state); velocity = "
+                         "closed-loop velocity matching on noisy states (see velocity_loss)")
+    ap.add_argument("--state_noise", type=float, default=0.05,
+                    help="--loss velocity: max pose noise (rad per parameter)")
     ap.add_argument("--body_ff", default="high", choices=["high", "low"],
                     help="Fourier features of the pose inputs: high = 20 frequencies up to 2^6 pi (first "
                          "version), low = 4 frequencies pi..2pi (smooth in the pose)")
@@ -156,7 +186,8 @@ def main():
         print("warning: finite differences in float32 are inaccurate; use --jac jacfwd")
     body = SMPLBody(a.smpl, device=a.device, dtype=dtype)
     print(f"training with {a.precision}, Jacobian: {jac}, batch {a.batch}, M {a.M}, S {a.S}"
-          f"{', field on its own state' if a.own_state else ''}", flush=True)
+          f"{', field on its own state' if a.own_state else ''}, loss {a.loss}"
+          f"{f' (state noise {a.state_noise})' if a.loss == 'velocity' else ''}", flush=True)
     cfg = dict(delta=a.delta, **(dict(body_n_freq=4, body_log2=1.0) if a.body_ff == "low" else {}))
     net = MotionField(**cfg).to(a.device)
     print(f"network: {net.config}", flush=True)
@@ -201,7 +232,10 @@ def main():
     it = start
     for it in range(start, a.iters):
         th0, th1 = sampler(a.batch)
-        loss = trajectory_loss(body, net, th0, th1, a.S, a.M, jac_method=jac, own_state=a.own_state)
+        if a.loss == "velocity":
+            loss = velocity_loss(body, net, th0, th1, a.S, a.state_noise, jac_method=jac)
+        else:
+            loss = trajectory_loss(body, net, th0, th1, a.S, a.M, jac_method=jac, own_state=a.own_state)
         opt.zero_grad()
         ok = bool(torch.isfinite(loss))       # one bad batch must not destroy the network
         if ok:
