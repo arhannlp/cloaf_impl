@@ -138,7 +138,21 @@ A fresh network trained only on 64 pose pairs (`cloaf.train --fixed_pairs 64`, 4
 - The loss does not force the end point strongly: it averages the deviation from the straight path in Θ over 10 time points, and the final position is one of them. A network can therefore have a low loss and still stop half way. (The point-target field has a similar loss for the opposite reason: it moves straight in point space, away from the straight path in Θ in the middle, but ends at the target.)
 - Training on the network's own states (as the network is used) did not help in this simple form.
 
-**Open:** why the network does not learn to reach the target. Candidates: the loss weighting (end point), the Fourier feature frequencies (up to 2^6 π, very sensitive to small input changes), the per-point architecture, and details of Eq. 9 the paper does not spell out.
+**Cause found: the teacher-forced loss does not measure what happens in use** (`rollout_test.py --tf_check`, notebook 5e/5f). The field is run with the training's Euler steps, once on the straight path (as the loss sees it) and once on its own pose (as in use); same 16 pairs, start 106.8 mm from the target.
+
+| Field / training | Loss (Eq. 9, teacher forcing) | end, on straight path | end, own pose (use) | RK4, own pose |
+|---|---|---|---|---|
+| main checkpoint (all data, 25.5k it.) | 0.141x | 50.0 mm | 64.8 mm | |
+| overfit, low pose frequencies + pose direction, Eq. 9, 1.8k it. | 0.045x | 29.7 mm | 59.1 mm | |
+| smooth_target / point_target (no training) | 0.315x / 0.311x | 43.6 / 42.6 mm | 3.9 / 3.3 mm | 5.3 / 4.5 mm |
+| **overfit, velocity loss, 10.8k it. (20 min)** | 0.015x | 16.6 mm | 21.2 mm | |
+| **overfit, velocity loss, 21.5k it. (40 min)** | 0.010x | 12.4 mm | **13.4 mm** | **16.4 mm** |
+
+- The network scores 7x better than the ideal training-free fields on the training loss and still stops far from the target in use. With teacher forcing, the network's inputs never depend on its own outputs, so it learns a fixed sequence of steps for each pair (open loop) instead of a field that corrects deviations (closed loop); the training-free fields do the opposite. Lower loss therefore does not mean a better field, and longer training or a wider network cannot fix this.
+- Fourier frequencies were tested first and ruled out as the main cause: with low pose frequencies the network is as sensitive to pose changes as before (`--sensitivity`: 17.4 vs 18.4 % change of the pose velocity for 0.001 rad).
+- **Fix (`--loss velocity`, not in the paper):** every state is supervised on its own. At a random time on the path, moved off it by Gaussian pose noise (≤ 0.05 rad), the field must give the velocity that leads straight from the current pose to Θ1 in the remaining time, v* = J(Θ)(Θ1 − Θ)/(1 − t). Its minimiser follows the straight path in Θ from any state, which is also the optimum of Eq. 9. It is ~10x cheaper per iteration (one Jacobian instead of ten).
+- With the same architecture, pairs and time, the distance left in use falls from 59 to 21 mm, then 13 mm after 40 min, still falling. On its own pose the network is now as good as on the straight path (closed loop). From the rest pose (far outside the 64 training pairs) it covers about half of the way (307 → 170 mm; before: 361 mm, worse than not moving).
+- **Next:** training on all data with the velocity loss; then the network rows of Table 2.
 
 **Decision:** Table 2 and 4 are reported with the training-free field `smooth_target`, which depends on position only (the condition of the non-intersection argument) and needs no training. The network results above are reported as the outcome of the training attempt.
 
