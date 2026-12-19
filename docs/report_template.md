@@ -108,7 +108,7 @@ HMR2.0 (official checkpoint) on every person and every valid frame of 3DPW-test 
 
 ### Why the network fails: free integration on AMASS (`scripts/rollout_test.py`)
 
-The training loss evaluates the network on the straight path between Θ0 and Θ1 (Eq. 9); on 3DPW it is integrated freely. Here the network is integrated as on 3DPW (RK4, 10 steps) on 8 AMASS training pairs; mean vertex distance to the target pose after the integration (mm):
+Our first implementation of the training loss (Eq. 9) evaluates the network on the straight path between Θ0 and Θ1 (teacher forcing, our simplification; Eq. 9 compares the field's own integrated trajectory Θ_{0→t} with the straight path); on 3DPW it is integrated freely. Here the network is integrated as on 3DPW (RK4, 10 steps) on 8 AMASS training pairs; mean vertex distance to the target pose after the integration (mm):
 
 | Start Θ0 | Shape | Before | Network | smooth_target | point_target |
 |---|---|---|---|---|---|
@@ -150,6 +150,7 @@ A fresh network trained only on 64 pose pairs (`cloaf.train --fixed_pairs 64`, 4
 
 - The network scores 7x better than the ideal training-free fields on the training loss and still stops far from the target in use. With teacher forcing, the network's inputs never depend on its own outputs, so it learns a fixed sequence of steps for each pair (open loop) instead of a field that corrects deviations (closed loop); the training-free fields do the opposite. Lower loss therefore does not mean a better field, and longer training or a wider network cannot fix this.
 - Fourier frequencies were tested first and ruled out as the main cause: with low pose frequencies the network is as sensitive to pose changes as before (`--sensitivity`: 17.4 vs 18.4 % change of the pose velocity for 0.001 rad).
+- The teacher forcing was our simplification of Eq. 9, not the paper's method: Eq. 9 integrates the field from Θ0 and compares its own trajectory Θ_{0→t} with the straight path, i.e. it is already closed loop. Our faithful version (`--own_state`) diverged with the full gradient and was unstable with detached inputs (table above).
 - **Fix (`--loss velocity`, not in the paper):** every state is supervised on its own. At a random time on the path, moved off it by Gaussian pose noise (≤ 0.05 rad), the field must give the velocity that leads straight from the current pose to Θ1 in the remaining time, v* = J(Θ)(Θ1 − Θ)/(1 − t). Its minimiser follows the straight path in Θ from any state, which is also the optimum of Eq. 9. It is ~10x cheaper per iteration (one Jacobian instead of ten).
 - With the same architecture, pairs and time, the distance left in use falls from 59 to 21 mm, then 13 mm after 40 min, still falling. On its own pose the network is now as good as on the straight path (closed loop). From the rest pose (far outside the 64 training pairs) it covers about half of the way (307 → 170 mm; before: 361 mm, worse than not moving).
 - **Next:** training on all data with the velocity loss; then the network rows of Table 2.
