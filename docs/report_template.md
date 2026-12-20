@@ -153,7 +153,18 @@ A fresh network trained only on 64 pose pairs (`cloaf.train --fixed_pairs 64`, 4
 - The teacher forcing was our simplification of Eq. 9, not the paper's method: Eq. 9 integrates the field from Θ0 and compares its own trajectory Θ_{0→t} with the straight path, i.e. it is already closed loop. Our faithful version (`--own_state`) diverged with the full gradient and was unstable with detached inputs (table above).
 - **Fix (`--loss velocity`, not in the paper):** every state is supervised on its own. At a random time on the path, moved off it by Gaussian pose noise (≤ 0.05 rad), the field must give the velocity that leads straight from the current pose to Θ1 in the remaining time, v* = J(Θ)(Θ1 − Θ)/(1 − t). Its minimiser follows the straight path in Θ from any state, which is also the optimum of Eq. 9. It is ~10x cheaper per iteration (one Jacobian instead of ten).
 - With the same architecture, pairs and time, the distance left in use falls from 59 to 21 mm, then 13 mm after 40 min, still falling. On its own pose the network is now as good as on the straight path (closed loop). From the rest pose (far outside the 64 training pairs) it covers about half of the way (307 → 170 mm; before: 361 mm, worse than not moving).
-- **Next:** training on all data with the velocity loss; then the network rows of Table 2.
+- **All data (ACCAD), velocity loss, 65.6k iterations (~3 h on a T4, lr 3e-4, mean shape only):** `rollout_test.py --pairs 16`, RK4 10 steps, mean vertex distance to the target (mm):
+
+| Start | betas std | before | network | smooth_target | point_target |
+|---|---|---|---|---|---|
+| 4 frames apart | 0 | 72.8 | 11.4 | 3.5 | 2.8 |
+| 30 frames apart | 0 | 131.2 | 31.7 | 7.1 | 5.1 |
+| rest pose | 0 | 307.3 | 51.2 | 15.7 | 12.2 |
+| 4 frames apart | 1 | 73.6 | 23.5 | 3.4 | 2.8 |
+| 30 frames apart | 1 | 130.9 | 49.4 | 7.2 | 5.1 |
+| rest pose | 1 | 304.1 | 114.2 | 15.6 | 12.1 |
+
+  The network now covers 76–84 % of the way with the mean shape (Eq. 9 network: 20–40 %, and worse than not moving from the rest pose), but leaves 3–4x more than the training-free fields. With random shapes (as predicted by HMR2.0) it leaves about twice as much: it was trained on the mean shape only. Next: training with random shapes (`--betas_std 1`) and a lower learning rate (the loss flattened at ~0.043 with lr 3e-4); then the network rows of Table 2.
 
 **Decision:** Table 2 and 4 are reported with the training-free field `smooth_target`, which depends on position only (the condition of the non-intersection argument) and needs no training. The network results above are reported as the outcome of the training attempt.
 

@@ -113,7 +113,7 @@ def trajectory_loss(body, net, th0, th1, S=1000, M=10, jac_method="fd", own_stat
     return loss / M
 
 
-def velocity_loss(body, net, th0, th1, S=1000, noise=0.05, jac_method="fd"):
+def velocity_loss(body, net, th0, th1, S=1000, noise=0.05, jac_method="fd", betas_std=0.0):
     """Closed-loop alternative to Eq. 9 (not in the paper). At a random time t on the straight
     path, optionally moved off the path by Gaussian pose noise (std U(0,1)*noise rad per
     parameter), the field must give the velocity that leads straight from the CURRENT pose to
@@ -128,10 +128,12 @@ def velocity_loss(body, net, th0, th1, S=1000, noise=0.05, jac_method="fd"):
     if noise:
         th = th + noise * torch.rand(B, 1, device=th.device, dtype=th.dtype) * torch.randn_like(th)
     dt = 1.0 - t
+    # random body shapes (as predicted by HMR2.0 on 3DPW); 0 = mean shape only
+    be = betas_std * torch.randn(B, 10, device=th.device, dtype=th.dtype) if betas_std else None
     with torch.no_grad():
-        x = body.points(th, sample)
-        x1 = body.points(th1, sample)
-        J = body.jacobian(th, sample, method=jac_method)
+        x = body.points(th, sample, be)
+        x1 = body.points(th1, sample, be)
+        J = body.jacobian(th, sample, be, method=jac_method)
         v_star = (J @ ((th1 - th) / dt[:, None])[..., None])[..., 0].reshape(B, -1, 3).float()
     f = net(x.float(), th.float(), th1.float(), dt.float(), x_target=x1.float())
     err = ((f - v_star) ** 2).sum(-1).mean(-1)
@@ -169,6 +171,8 @@ def main():
                          "closed-loop velocity matching on noisy states (see velocity_loss)")
     ap.add_argument("--state_noise", type=float, default=0.05,
                     help="--loss velocity: max pose noise (rad per parameter)")
+    ap.add_argument("--betas_std", type=float, default=0.0,
+                    help="--loss velocity: random body shapes with this std (0 = mean shape)")
     ap.add_argument("--body_ff", default="high", choices=["high", "low"],
                     help="Fourier features of the pose inputs: high = 20 frequencies up to 2^6 pi (first "
                          "version), low = 4 frequencies pi..2pi (smooth in the pose)")
@@ -187,7 +191,7 @@ def main():
     body = SMPLBody(a.smpl, device=a.device, dtype=dtype)
     print(f"training with {a.precision}, Jacobian: {jac}, batch {a.batch}, M {a.M}, S {a.S}"
           f"{', field on its own state' if a.own_state else ''}, loss {a.loss}"
-          f"{f' (state noise {a.state_noise})' if a.loss == 'velocity' else ''}", flush=True)
+          f"{f' (state noise {a.state_noise}, betas std {a.betas_std})' if a.loss == 'velocity' else ''}", flush=True)
     cfg = dict(delta=a.delta, **(dict(body_n_freq=4, body_log2=1.0) if a.body_ff == "low" else {}))
     net = MotionField(**cfg).to(a.device)
     print(f"network: {net.config}", flush=True)
@@ -233,7 +237,7 @@ def main():
     for it in range(start, a.iters):
         th0, th1 = sampler(a.batch)
         if a.loss == "velocity":
-            loss = velocity_loss(body, net, th0, th1, a.S, a.state_noise, jac_method=jac)
+            loss = velocity_loss(body, net, th0, th1, a.S, a.state_noise, jac_method=jac, betas_std=a.betas_std)
         else:
             loss = trajectory_loss(body, net, th0, th1, a.S, a.M, jac_method=jac, own_state=a.own_state)
         opt.zero_grad()
