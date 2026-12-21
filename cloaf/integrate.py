@@ -145,6 +145,23 @@ class SmoothTargetField(torch.nn.Module):
         return K @ v
 
 
+class SmoothedField(torch.nn.Module):
+    """Any field (e.g. the trained network), spread over space with the same Gaussian kernel as
+    SmoothTargetField (our addition). The network is a function of position for a fixed body, but
+    nothing bounds how fast its output changes in space: trained to follow the straight pose path,
+    it can give points on two touching body parts (hand on hip) different velocities, so they
+    pass through each other. Averaging over sigma (m) makes touching points move alike."""
+
+    def __init__(self, field, sigma: float = 0.03):
+        super().__init__()
+        self.field, self.sigma = field, sigma
+
+    def forward(self, x, theta_t, theta_1, dt, x_target=None):
+        v = self.field(x, theta_t, theta_1, dt, x_target=x_target)
+        K = torch.softmax(-torch.cdist(x, x) ** 2 / (2 * self.sigma ** 2), dim=-1)
+        return K @ v
+
+
 class TargetField(torch.nn.Module):
     """f(x) = F (x_T - x) / (||x_T - x|| + eps) in the source region, blended to 0 outside.
     r_in = 10 mm, r_out = 30 mm, F = 1e-3, eps = 1e-6 (Supp. C).

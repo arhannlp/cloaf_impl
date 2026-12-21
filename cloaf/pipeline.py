@@ -23,7 +23,7 @@ import time
 
 import torch
 
-from .integrate import PointTargetField, SmoothTargetField, correct_per_frame, correct_sequence
+from .integrate import PointTargetField, SmoothedField, SmoothTargetField, correct_per_frame, correct_sequence
 from .model import load_field
 
 DEFAULTS = dict(
@@ -48,6 +48,8 @@ def make_field(field, sigma=0.03, device="cpu"):
         return SmoothTargetField(sigma)
     if field == "point_target":
         return PointTargetField()
+    if field.startswith("smooth:"):         # trained network, spatially smoothed (SmoothedField)
+        return SmoothedField(load_field(field[len("smooth:"):], device), sigma)
     return load_field(field, device)
 
 

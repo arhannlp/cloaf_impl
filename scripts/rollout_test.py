@@ -69,6 +69,7 @@ def main():
         F0, F1 = torch.cat(th0s)[:a.fixed_pairs], torch.cat(th1s)[:a.fixed_pairs]
         a.betas_std = [0.0]
     fields = {"network": make_field(a.field, device=a.device),
+              "net smoothed": make_field("smooth:" + a.field, device=a.device),
               "smooth_target": make_field("smooth_target"), "point_target": make_field("point_target")}
     if a.tf_check:
         return tf_check(body, fields, F1 if a.fixed_pairs else None, F0 if a.fixed_pairs else None,
