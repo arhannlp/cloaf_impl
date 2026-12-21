@@ -34,6 +34,10 @@ def main():
     ap.add_argument("--output", default=None, help="eval npz with the corrected poses (start = its frame k-1)")
     ap.add_argument("--field", required=True, help="checkpoint")
     ap.add_argument("--steps", type=int, default=10)
+    ap.add_argument("--drift", type=int, default=0,
+                    help="only: for the first n frames, output vs input in vertex space (mm) and in "
+                         "pose-parameter space (rad): a large parameter difference with a small vertex "
+                         "difference means the output drifted in directions that barely move the body")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = ap.parse_args()
 
@@ -49,6 +53,19 @@ def main():
         out = np.load(a.output, allow_pickle=True)[a.key].item()
         starts["output k-1"] = T(out["body_pose"][k - 1:k])
         starts["output k (result)"] = T(out["body_pose"][k:k + 1])
+    if a.drift:
+        out = np.load(a.output, allow_pickle=True)[a.key].item()
+        with torch.no_grad():
+            print(f"{'frame':>5s} {'vertex mm':>9s} {'|dθ| rad':>9s} {'max rad':>8s}  largest joints (index: rad)")
+            for f in range(a.drift):
+                ti, to = T(inp["body_pose"][f:f + 1]), T(out["body_pose"][f:f + 1])
+                b = T(inp["betas"][f:f + 1])
+                dv = 1000 * (body.vertices(to, b) - body.vertices(ti, b)).norm(dim=-1).mean().item()
+                dj = (to - ti).reshape(23, 3).norm(dim=-1)
+                top = torch.argsort(dj, descending=True)[:3]
+                print(f"{f:5d} {dv:9.1f} {(to - ti).norm().item():9.3f} {(to - ti).abs().max().item():8.3f}  "
+                      + ", ".join(f"{int(j) + 1}: {dj[j].item():.2f}" for j in top))
+        return
     fields = {"net smoothed": make_field("smooth:" + a.field, device=a.device),
               "net raw": make_field(a.field, device=a.device),
               "smooth_target": make_field("smooth_target")}
@@ -59,7 +76,9 @@ def main():
         for sname, th0 in starts.items():
             d0 = 1000 * (body.vertices(th0, be) - v1).norm(dim=-1).mean().item()
             c0 = int(body.count_collisions(body.vertices(th0, be))[0])
-            print(f"\nstart '{sname}': {d0:.1f} mm from the target, {c0} colliding vertices")
+            dth = (th0 - th1).reshape(23, 3).norm(dim=-1)
+            print(f"\nstart '{sname}': {d0:.1f} mm from the target, {c0} colliding vertices, "
+                  f"|Θ0-Θ1| {(th0 - th1).norm().item():.3f} rad (largest joint {int(dth.argmax()) + 1}: {dth.max().item():.2f})")
             if sname.endswith("(result)"):
                 continue
             for proj, cd in (("contact 5 cm", 0.05), ("plain J+", 0.0)):
