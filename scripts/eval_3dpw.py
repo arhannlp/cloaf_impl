@@ -107,6 +107,10 @@ def main():
                     help="a pose counts as colliding with MORE than this many vertices (start-pose check "
                          "of CLOAF). Default: 8 for paper (our test gives the paper's HMR2.0 Col@0 at "
                          "C = 8, scripts/col_curve.py), 50 for ours")
+    ap.add_argument("--damping", type=float, default=1e-10,
+                    help="damping of the least-squares projection, relative to the mean diagonal of J^T J")
+    ap.add_argument("--damp_target", action="store_true",
+                    help="damp towards the target pose instead of 0 (our addition, see body.pinv_solve)")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = ap.parse_args()
 
@@ -128,6 +132,7 @@ def main():
                         report_stats=True)
         else:
             opts = dict(field=a.field or "smooth_target", steps=a.steps)
+        opts.update(damping=a.damping, damp_target=a.damp_target)
 
     M = dict(mpjpe=[], pa=[], accel=[], counts=[])
     saved = {}

@@ -24,7 +24,8 @@ class CLOAFODE(torch.nn.Module):
     def __init__(self, body: SMPLBody, field, theta_1, sample, betas=None,
                  global_orient=None, t1: float = 1.0, jac_method="fd",
                  contact_weight: float = 0.0, contact_tau: float = 0.02,
-                 contact_dist: float = 0.0, contact_mu: float = 1e3):
+                 contact_dist: float = 0.0, contact_mu: float = 1e3,
+                 damping: float = 1e-10, damp_target: bool = False):
         super().__init__()
         self.body, self.field, self.sample = body, field, sample
         # Weighted projection (our extension, not in the paper): points close to a
@@ -48,6 +49,11 @@ class CLOAFODE(torch.nn.Module):
             self.far_pairs = ~body._part_test.near[self.sample_part][:, self.sample_part]  # (S,S)
         self.theta_1, self.betas, self.go, self.t1 = theta_1, betas, global_orient, t1
         self.jac_method = jac_method
+        # damping of the least-squares projection (relative to the mean diagonal of J^T J).
+        # damp_target: damp towards the straight pose-space velocity (Θ1 - Θ)/Δt instead of 0
+        # (our addition), so that joints the sampled points barely constrain follow the target
+        # pose instead of drifting (see body.pinv_solve)
+        self.damping, self.damp_target = damping, damp_target
         self.nfe = 0  # number of function evaluations (solver steps)
         self.proj_err = []  # ||J J^+ f - f|| / ||f||: share of the requested motion SMPL cannot follow
         with torch.no_grad():
@@ -61,13 +67,14 @@ class CLOAFODE(torch.nn.Module):
         f = self.field(x.float(), theta.float(), self.theta_1.float(), dt.float(),
                        x_target=self.x_1.float())                               # [Field velocities]
         f = f.reshape(f.shape[0], -1)
+        prior = ((self.theta_1 - theta) / dt.clamp_min(DT_MIN)[:, None]) if self.damp_target else None
         if self.contact_dist > 0:
             dtheta, na = contact_constrained_solve(J, f, x, self.far_pairs, self.contact_dist,
-                                                   self.contact_mu)
+                                                   self.contact_mu, damping=self.damping, prior=prior)
             self.n_active.append(sum(na) / len(na))
         else:
             w = self.contact_weights(x) if self.contact_weight > 0 else None
-            dtheta = pinv_solve(J, f, weights=w)                                # [Parametric correction]
+            dtheta = pinv_solve(J, f, damping=self.damping, weights=w, prior=prior)                                # [Parametric correction]
         with torch.no_grad():
             r = (J.double() @ dtheta[..., None])[..., 0] - f.double()
             self.proj_err.append((r.norm(dim=-1) / f.double().norm(dim=-1).clamp_min(1e-12)).mean().item())

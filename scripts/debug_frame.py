@@ -34,6 +34,9 @@ def main():
     ap.add_argument("--output", default=None, help="eval npz with the corrected poses (start = its frame k-1)")
     ap.add_argument("--field", required=True, help="checkpoint")
     ap.add_argument("--steps", type=int, default=10)
+    ap.add_argument("--damping", type=float, nargs="*", default=[1e-10],
+                    help="projection damping values to compare (relative)")
+    ap.add_argument("--damp_target", action="store_true")
     ap.add_argument("--drift", type=int, default=0,
                     help="only: for the first n frames, output vs input in vertex space (mm) and in "
                          "pose-parameter space (rad): a large parameter difference with a small vertex "
@@ -81,11 +84,13 @@ def main():
                   f"|Θ0-Θ1| {(th0 - th1).norm().item():.3f} rad (largest joint {int(dth.argmax()) + 1}: {dth.max().item():.2f})")
             if sname.endswith("(result)"):
                 continue
-            for proj, cd in (("contact 5 cm", 0.05), ("plain J+", 0.0)):
+            for proj, cd, dmp in [(p, c, d) for p, c in (("contact 5 cm", 0.05), ("plain J+", 0.0))
+                                  for d in a.damping]:
                 for fname, f in fields.items():
                     g = torch.Generator(device=dev).manual_seed(0)
                     sample = body.sample_surface(1000, generator=g)
-                    ode = CLOAFODE(body, f, th1, sample, be, None, contact_dist=cd)
+                    ode = CLOAFODE(body, f, th1, sample, be, None, contact_dist=cd, damping=dmp,
+                                   damp_target=a.damp_target)
                     ts = torch.linspace(0, 1, a.steps + 1, device=dev, dtype=f64)
                     traj = odeint(ode, th0, ts, method="rk4", options=dict(step_size=1.0 / a.steps))
                     d = [1000 * (body.vertices(traj[i], be) - v1).norm(dim=-1).mean().item()
@@ -93,7 +98,8 @@ def main():
                     jump = (traj[1:] - traj[:-1]).abs().amax(dim=(1, 2)).max().item()
                     c = int(body.count_collisions(body.vertices(traj[-1], be))[0])
                     ok = "" if torch.isfinite(traj).all() else "  NON-FINITE"
-                    print(f"  {proj:12s} {fname:13s} end {d[-1]:7.1f} mm, coll. {c:4d}, "
+                    dthe = (traj[-1] - th1).norm().item()
+                    print(f"  {proj:12s} λ {dmp:<6.0e} {fname:13s} |Θ-Θ1| {dthe:5.2f} rad, end {d[-1]:7.1f} mm, coll. {c:4d}, "
                           f"max step {jump:.3f} rad, proj.err {100 * np.mean(ode.proj_err):5.1f} %{ok}"
                           f"   path: " + " ".join(f"{x:.0f}" for x in d), flush=True)
 

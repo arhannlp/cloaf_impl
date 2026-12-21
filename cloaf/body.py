@@ -182,7 +182,8 @@ def _solve(A, b):
 
 
 def contact_constrained_solve(J, f, x, far_pairs, dist: float = 0.05, mu: float = 1e3,
-                              iters: int = 4, max_pairs: int = 400, damping: float = 1e-10):
+                              iters: int = 4, max_pairs: int = 400, damping: float = 1e-10,
+                              prior=None):
     """Least squares dΘ ≈ J^+ f, but close pairs of points on non-adjacent body parts
     may not approach each other (our extension, not in the paper).
 
@@ -203,6 +204,8 @@ def contact_constrained_solve(J, f, x, far_pairs, dist: float = 0.05, mu: float 
         JtJ, rhs = Jb.T @ Jb, Jb.T @ fb
         scale = JtJ.diagonal().mean()
         lam = damping * scale + 1e-12
+        if prior is not None:                   # see pinv_solve
+            rhs = rhs + lam * prior[b].double()
         D = torch.cdist(xb, xb)
         D = D.masked_fill(~far_pairs, float("inf"))
         D = torch.triu(D, diagonal=1) + torch.tril(torch.full_like(D, float("inf")))
@@ -232,11 +235,15 @@ def contact_constrained_solve(J, f, x, far_pairs, dist: float = 0.05, mu: float 
     return torch.stack(out), n_active
 
 
-def pinv_solve(J, f, damping: float = 1e-10, weights=None):
+def pinv_solve(J, f, damping: float = 1e-10, weights=None, prior=None):
     """dΘ = J^† f  (Eq. 5), J: (B,3S,d), f: (B,3S).
     Least-squares solution via the normal equations with a tiny damping term.
     weights (B,S) or None: weighted least squares dΘ = (J^T W J)^-1 J^T W f,
-    W = one weight per point, repeated over its x, y, z rows (None = paper)."""
+    W = one weight per point, repeated over its x, y, z rows (None = paper).
+    damping is relative to the mean diagonal of J^T J. prior (B,d) or None: the damping pulls dΘ
+    towards prior instead of 0 (our addition): (J^T J + λI) dΘ = J^T f + λ prior. Directions SMPL
+    barely moves the points in (hand and toe joints, twists) then follow the prior rather than
+    taking huge steps from tiny velocity components."""
     J = J.double()
     Jt = J.transpose(1, 2)
     if weights is not None:
@@ -245,4 +252,6 @@ def pinv_solve(J, f, damping: float = 1e-10, weights=None):
     lam = damping * JtJ.diagonal(dim1=1, dim2=2).mean(-1, keepdim=True)[..., None] + 1e-12
     I = torch.eye(J.shape[-1], dtype=J.dtype, device=J.device)
     rhs = Jt @ f.double()[..., None]
+    if prior is not None:
+        rhs = rhs + lam * prior.double()[..., None]
     return _solve(JtJ + lam * I, rhs)[..., 0]
