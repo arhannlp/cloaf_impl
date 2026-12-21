@@ -36,6 +36,8 @@ DEFAULTS = dict(
     smooth_sigma=1.5,        # temporal smoothing of the corrected frames (frames)
     S=1000,                  # surface points
     steps=10,                # RK4 steps per frame
+    solver="rk4",            # or "dopri5" (the paper's adaptive solver, tolerances rtol/atol)
+    rtol=1e-4, atol=1e-5,
     damping=1e-10,           # damping of the least-squares projection (relative); 1e-10 = none
     damp_target=False,       # damp towards the target pose instead of 0 (our addition)
     start="successive",      # Table 4: "successive" (Θ0 = previous output), "jitter" or "keypose"
@@ -43,6 +45,12 @@ DEFAULTS = dict(
     keyposes=None,           # (K,69) key poses or a .npz from scripts/make_keyposes.py
     report_stats=False,      # print which start poses were used and how many frames failed
 )
+
+
+def solver_kw(o):
+    if o["solver"] == "dopri5":
+        return dict(method="dopri5", rtol=o["rtol"], atol=o["atol"])
+    return dict(method="rk4", options=dict(step_size=1.0 / o["steps"]))
 
 
 def make_field(field, sigma=0.03, device="cpu"):
@@ -92,14 +100,14 @@ def correct(body, body_pose, global_orient=None, betas=None, progress=True, **op
         out, before = correct_per_frame(
             body, field, poses, be, None, start=o["start"], keyposes=kp, S=o["S"], progress=progress,
             report_stats=o["report_stats"], damping=o["damping"], damp_target=o["damp_target"],
-            method="rk4", options=dict(step_size=1.0 / o["steps"]))
+            **solver_kw(o))
     else:
         out, before = correct_sequence(
             body, field, poses, be, None, mode=o["mode"], S=o["S"], progress=progress,
             report_stats=o["report_stats"],
             return_eps=o["return_eps"] or None, return_decay=o["return_decay"],
             smooth_sigma=o["smooth_sigma"] or None,
-            method="rk4", options=dict(step_size=1.0 / o["steps"]), contact_dist=o["contact_dist"],
+            **solver_kw(o), contact_dist=o["contact_dist"],
             damping=o["damping"], damp_target=o["damp_target"])
     seconds = time.time() - t
     after = body.count_collisions(body.vertices(out, be, go))
