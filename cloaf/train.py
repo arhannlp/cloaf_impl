@@ -113,7 +113,7 @@ def trajectory_loss(body, net, th0, th1, S=1000, M=10, jac_method="fd", own_stat
     return loss / M
 
 
-def velocity_loss(body, net, th0, th1, S=1000, noise=0.05, jac_method="fd", betas_std=0.0):
+def velocity_loss(body, net, th0, th1, S=1000, noise=0.05, jac_method="fd", betas_std=0.0, target_noise=0.0):
     """Closed-loop alternative to Eq. 9 (not in the paper). At a random time t on the straight
     path, optionally moved off the path by Gaussian pose noise (std U(0,1)*noise rad per
     parameter), the field must give the velocity that leads straight from the CURRENT pose to
@@ -123,6 +123,10 @@ def velocity_loss(body, net, th0, th1, S=1000, noise=0.05, jac_method="fd", beta
     B = th0.shape[0]
     sample = body.sample_surface(S)
     th0, th1 = th0.to(body.dtype), th1.to(body.dtype)
+    if target_noise:
+        # targets off the mocap distribution, as HMR2.0 predictions are (often with deep
+        # self-intersections): Gaussian pose noise with std U(0,1)*target_noise rad per parameter
+        th1 = th1 + target_noise * torch.rand(B, 1, device=th1.device, dtype=th1.dtype) * torch.randn_like(th1)
     t = 0.9 * torch.rand(B, device=th0.device, dtype=th0.dtype)        # dt >= 0.1 (DT_MIN)
     th = th0 + t[:, None] * (th1 - th0)
     if noise:
@@ -173,6 +177,9 @@ def main():
                     help="--loss velocity: max pose noise (rad per parameter)")
     ap.add_argument("--betas_std", type=float, default=0.0,
                     help="--loss velocity: random body shapes with this std (0 = mean shape)")
+    ap.add_argument("--target_noise", type=float, default=0.0,
+                    help="--loss velocity: max pose noise on the target Θ1 (rad per parameter), so that "
+                         "the field also sees unusual, self-intersecting targets as from HMR2.0")
     ap.add_argument("--body_ff", default="high", choices=["high", "low"],
                     help="Fourier features of the pose inputs: high = 20 frequencies up to 2^6 pi (first "
                          "version), low = 4 frequencies pi..2pi (smooth in the pose)")
@@ -191,7 +198,7 @@ def main():
     body = SMPLBody(a.smpl, device=a.device, dtype=dtype)
     print(f"training with {a.precision}, Jacobian: {jac}, batch {a.batch}, M {a.M}, S {a.S}"
           f"{', field on its own state' if a.own_state else ''}, loss {a.loss}"
-          f"{f' (state noise {a.state_noise}, betas std {a.betas_std})' if a.loss == 'velocity' else ''}", flush=True)
+          f"{f' (state noise {a.state_noise}, betas std {a.betas_std}, target noise {a.target_noise})' if a.loss == 'velocity' else ''}", flush=True)
     cfg = dict(delta=a.delta, **(dict(body_n_freq=4, body_log2=1.0) if a.body_ff == "low" else {}))
     net = MotionField(**cfg).to(a.device)
     print(f"network: {net.config}", flush=True)
@@ -237,7 +244,8 @@ def main():
     for it in range(start, a.iters):
         th0, th1 = sampler(a.batch)
         if a.loss == "velocity":
-            loss = velocity_loss(body, net, th0, th1, a.S, a.state_noise, jac_method=jac, betas_std=a.betas_std)
+            loss = velocity_loss(body, net, th0, th1, a.S, a.state_noise, jac_method=jac, betas_std=a.betas_std,
+                                 target_noise=a.target_noise)
         else:
             loss = trajectory_loss(body, net, th0, th1, a.S, a.M, jac_method=jac, own_state=a.own_state)
         opt.zero_grad()
