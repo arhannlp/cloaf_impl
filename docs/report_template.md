@@ -171,6 +171,18 @@ A fresh network trained only on 64 pose pairs (`cloaf.train --fixed_pairs 64`, 4
 - **Noisy targets did not help** (+33k iterations, `--target_noise 0.15`): the network still does not approach the target from the corrected frame 4 (46 → 61 mm with the contact constraint, 50 mm with plain J^†), and on 3DPW both people now break (ours: MPJPE 392 / 422 mm). The unseen-target explanation is therefore unlikely. Next hypothesis: frame by frame, the corrected poses drift in pose-parameter directions that barely move the body (e.g. twists); the network takes Θ(t) and Θ1 as parameters, so it is then far outside its training data, while `smooth_target` only uses point positions (`debug_frame.py --drift`).
 - **Cause: the least-squares projection is ill-conditioned** (`debug_frame.py --drift`). Already in frame 0 the corrected pose is 41 mm (vertices) but 2.4 rad (pose parameters) from the input, mostly in the toe (10, 11) and shoulder/hand joints; up to frame 5 the parameter difference grows to 4.0 rad, and in frame 6 the solve returns parameters of ~1e11 rad. With `smooth_target` the outputs drift too (2.1 rad, hand joint 23: 1.36 rad, at 18 mm). The projection solves (J^T J + λI) dΘ = J^T f with λ = 1e-10 × mean diagonal, i.e. practically undamped: joints that move few of the 1000 sampled points (toes, hands) or twists get huge updates from tiny velocity components. `smooth_target` only uses point positions and does not notice; the network takes Θ(t) and Θ1 as inputs and is then far outside its training data. This also explains the failed noisy-target training.
 - Fix (our addition): a real damping term, and damping towards the straight pose-space velocity (Θ1 − Θ)/Δt instead of 0 (`--damping`, `--damp_target`): well-constrained directions follow the field, barely constrained ones follow the target pose.
+- **Result of the damping** (3DPW quick check, network smoothed, ours, `--damp_target`):
+
+| Damping λ | MPJPE (person 0 / 1) | P-MPJPE | Accel | Col@0 | Col@8 | Col@100 | parameter drift, person 1 (frames 0–14) |
+|---|---|---|---|---|---|---|---|
+| HMR2.0 input | 70.2 | 40.7 | 7.3 | 81.0 % | 78.0 % | 57.5 % | – |
+| smooth_target, λ 1e-10 | 70.8 | 42.3 | 6.4 | 48.0 % | | 0.0 % | 2.0–2.1 rad |
+| network, λ 1e-10 | 254.4 (63.8 / 445.0) | 183.6 | 72.0 | 38.0 % | 35.0 % | 1.0 % | 2.4 → 1e12 rad |
+| network, λ 1e-4 | 128.8 (60.3 / 197.3) | 84.9 | 129.8 | 48.5 % | 44.0 % | 2.0 % | |
+| network, λ 1e-3 | 76.3 (61.0 / 91.5) | 46.6 | 7.3 | 25.5 % | 21.0 % | 0.0 % | 1.2 → 1.7 rad |
+| **network, λ 1e-2** | **71.0 (61.2 / 80.8)** | **41.8** | **6.4** | **28.0 %** | **24.0 %** | **0.0 %** | **0.45–0.49 rad, stable** |
+
+  With λ = 1e-2 the trained network is as accurate and smooth as the input and the training-free field, removes all large intersections and leaves fewer colliding frames than `smooth_target` (Col@0 28 vs 48 %). Paper protocol with λ = 1e-4: MPJPE 78.3, Accel 8.7, Col@100 70.0 % (no break-down any more, but no reduction of intersections either). Open: an ablation of how much of the effect comes from the damping prior alone (straight pose-space path) rather than the field.
 
 **Decision:** Table 2 and 4 are reported with the training-free field `smooth_target`, which depends on position only (the condition of the non-intersection argument) and needs no training. The network results above are reported as the outcome of the training attempt.
 
