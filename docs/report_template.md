@@ -165,6 +165,7 @@ A fresh network trained only on 64 pose pairs (`cloaf.train --fixed_pairs 64`, 4
 | rest pose | 1 | 304.1 | 114.2 | 15.6 | 12.1 |
 
   The network now covers 76–84 % of the way with the mean shape (Eq. 9 network: 20–40 %, and worse than not moving from the rest pose), but leaves 3–4x more than the training-free fields. With random shapes (as predicted by HMR2.0) it leaves about twice as much: it was trained on the mean shape only. Next: training with random shapes (`--betas_std 1`) and a lower learning rate (the loss flattened at ~0.043 with lr 3e-4); then the network rows of Table 2.
+- **+65.4k iterations with random shapes (`--betas_std 1`, lr 1e-4, 2 h; 131k in total):** network 8.9 / 21.1 / 39.1 mm (mean shape) and 11.4 / 23.2 / 44.3 mm (random shapes) for the starts 4 / 30 frames apart / rest pose. Random shapes are now almost as good as the mean shape (before: 23.5 / 49.4 / 114.2 mm), and the network covers 84–88 % of the way; the training-free fields still leave 2.5–3x less. The loss stays at 0.042–0.046 from ~85k iterations on.
 
 **Decision:** Table 2 and 4 are reported with the training-free field `smooth_target`, which depends on position only (the condition of the non-intersection argument) and needs no training. The network results above are reported as the outcome of the training attempt.
 
