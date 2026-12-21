@@ -50,6 +50,8 @@ def make_field(field, sigma=0.03, device="cpu"):
         return SmoothTargetField(sigma)
     if field == "point_target":
         return PointTargetField()
+    if field == "zero":                     # ablation: no field, only the damping prior moves the pose
+        return lambda x, *args, **kw: torch.zeros_like(x)
     if field.startswith("smooth:"):         # trained network, spatially smoothed (SmoothedField)
         return SmoothedField(load_field(field[len("smooth:"):], device), sigma)
     return load_field(field, device)
